@@ -1,0 +1,14 @@
+# Never commit Epic's files or signing material
+*.ipa
+*.app/
+*.appex/
+*.dmg
+*.dylib
+*.framework/
+*.p12
+*.pem
+*.mobileprovision
+*.provisionprofile
+*.entitlements
+__pycache__/
+.DS_Store
