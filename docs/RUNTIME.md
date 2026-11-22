@@ -109,10 +109,18 @@ still dead-ended.
 1. Recover GameController's real `setMouseMovedHandler:` IMP from the
    tweak's save slot at `&isGCMouseDirectActive - 0xb40` (validated by
    `dladdr` ∈ GameController.framework), re-set the method IMP.
-2. Install the saved original handler (`_g_originalMouseHandler`) onto
-   **`GCMouse.current.mouseInput`** — the live object — via the recovered
-   real IMP. Verified live: handler's block invoke `0x1051ea55c` inside the
+2. Install the saved original handler (`_g_originalMouseHandler`) — wrapped
+   in a sensitivity-scaling block (§9) — onto **every** `GCMouseInput`:
+   the captured one *and* every device in `+[GCMouse mice]`, via the
+   recovered real IMP. Verified live: handler's block invoke inside the
    game executable.
+
+*Multi-device gotcha:* `GCMouse.current` is a single device. A trackpad and
+an external mouse enumerate as **separate** `GCMouse` objects — fixing only
+`.current` leaves the other device dead-ended in the tweak's capture.
+Everything mouse-related in the bridge (handler install, button suppression,
+ADS/RMB check) iterates `mice` + the captured input, so hot-plugged devices
+are covered within one tick.
 
 Mouse deltas then reach Fortnite's own look code with the tweak's pipeline
 entirely bypassed — "behaves like PC", no touch joystick.

@@ -241,11 +241,30 @@ static NSInteger HookUITouchTypeClean(id self, SEL _cmd) {
     return 0;
 }
 
-static void DisarmMouseButtonSuppression(void) {
-    if (!gCapturedMouseInputPtr) return;
-    id mouseInput = *gCapturedMouseInputPtr;
-    if (!mouseInput) return;
+// Every mouse device: FnMacTweak's captured input + all live GCMouse mice.
+// Trackpad and external mouse are SEPARATE GCMouse objects — fix all of them.
+static NSArray *AllMouseInputs(void) {
+    NSMutableArray *inputs = [NSMutableArray array];
+    if (gCapturedMouseInputPtr && *gCapturedMouseInputPtr) {
+        [inputs addObject:*gCapturedMouseInputPtr];
+    }
+    Class gcMouseCls = NSClassFromString(@"GCMouse");
+    id mice = gcMouseCls ? ((id (*)(id, SEL))objc_msgSend)((id)gcMouseCls, sel_registerName("mice")) : nil;
+    for (id m in mice) {
+        id inp = ((id (*)(id, SEL))objc_msgSend)(m, sel_registerName("mouseInput"));
+        if (inp && ![inputs containsObject:inp]) [inputs addObject:inp];
+    }
+    // Fallback for systems without +[GCMouse mice]
+    if (inputs.count <= 1 && gcMouseCls) {
+        id cur = ((id (*)(id, SEL))objc_msgSend)((id)gcMouseCls, sel_registerName("current"));
+        id inp = cur ? ((id (*)(id, SEL))objc_msgSend)(cur, sel_registerName("mouseInput")) : nil;
+        if (inp && ![inputs containsObject:inp]) [inputs addObject:inp];
+    }
+    return inputs;
+}
 
+static void DisarmMouseButtonSuppression(void) {
+    for (id mouseInput in AllMouseInputs()) {
     NSArray *propNames = @[@"leftButton", @"rightButton", @"middleButton"];
     for (NSString *prop in propNames) {
         SEL s = sel_registerName([prop UTF8String]);
@@ -262,6 +281,7 @@ static void DisarmMouseButtonSuppression(void) {
         for (id btn in aux) {
             objc_removeAssociatedObjects(btn);
         }
+    }
     }
 }
 
@@ -336,16 +356,17 @@ static void UnwrapNativeMouseMovedHandler(void) {
             } copy];
         }
         id hToInstall = sMoveWrapBlock ? sMoveWrapBlock : origHandler;
-        Class gcMouseCls = NSClassFromString(@"GCMouse");
-        id cur = gcMouseCls ? ((id (*)(id, SEL))objc_msgSend)((id)gcMouseCls, sel_registerName("current")) : nil;
-        id liveInput = cur ? ((id (*)(id, SEL))objc_msgSend)(cur, sel_registerName("mouseInput")) : nil;
-        if (liveInput && hToInstall) {
+        // Install on EVERY mouse device — trackpad and external mouse are
+        // separate GCMouse objects, and the non-current one keeps the tweak's
+        // dead-end handler otherwise.
+        for (id liveInput in AllMouseInputs()) {
+            if (!hToInstall) break;
             id h = ((id (*)(id, SEL))objc_msgSend)(liveInput, sel_registerName("mouseMovedHandler"));
             void *inv = h ? *(void **)((__bridge void *)h + 0x10) : NULL;
             Dl_info hi;
             if (hToInstall != h && (!inv || (dladdr(inv, &hi) && hi.dli_fname && strstr(hi.dli_fname, "FnMacTweak")))) {
                 ((void (*)(id, SEL, id))gRealSetMouseMovedHandler)(liveInput, sel_registerName("setMouseMovedHandler:"), hToInstall);
-                NSLog(@"[FnKBMBridge] installed scaled native mouseMovedHandler on GCMouse.current.mouseInput=%p", liveInput);
+                NSLog(@"[FnKBMBridge] installed scaled native mouseMovedHandler on mouseInput=%p", liveInput);
             }
             gUnwrappedMouseMoved = YES;
         }
@@ -454,12 +475,9 @@ static void FnKBMApply(void) {
                 // Game->All also fires on ADS (CaptureDuringRightMouseDown) — only
                 // unlock if RMB isn't currently held (a real menu, not aim-down-sights).
                 BOOL rmb = NO;
-                Class gcMouseCls = NSClassFromString(@"GCMouse");
-                id cur = gcMouseCls ? ((id (*)(id, SEL))objc_msgSend)((id)gcMouseCls, sel_registerName("current")) : nil;
-                id liveInput = cur ? ((id (*)(id, SEL))objc_msgSend)(cur, sel_registerName("mouseInput")) : nil;
-                if (liveInput) {
+                for (id liveInput in AllMouseInputs()) {
                     id rb = ((id (*)(id, SEL))objc_msgSend)(liveInput, sel_registerName("rightButton"));
-                    if (rb && ((int (*)(id, SEL))objc_msgSend)(rb, sel_registerName("isPressed"))) rmb = YES;
+                    if (rb && ((int (*)(id, SEL))objc_msgSend)(rb, sel_registerName("isPressed"))) { rmb = YES; break; }
                 }
                 if (gFnPointerLock && !rmb) FnKBMSetPointerLock(NO);
             }
