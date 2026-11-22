@@ -359,14 +359,16 @@ static void UnwrapNativeMouseMovedHandler(void) {
         id hToInstall = sMoveWrapBlock ? sMoveWrapBlock : origHandler;
         // Install on EVERY mouse device — trackpad and external mouse are
         // separate GCMouse objects, and the non-current one keeps the tweak's
-        // dead-end handler otherwise.
+        // dead-end handler otherwise. Use the normal setter: it stores on
+        // every input (the tweak's swizzled setter forwards), while the
+        // recovered raw IMP silently no-ops on non-captured inputs.
         for (id liveInput in AllMouseInputs()) {
             if (!hToInstall) break;
             id h = ((id (*)(id, SEL))objc_msgSend)(liveInput, sel_registerName("mouseMovedHandler"));
             void *inv = h ? *(void **)((__bridge void *)h + 0x10) : NULL;
             Dl_info hi;
             if (hToInstall != h && (!inv || (dladdr(inv, &hi) && hi.dli_fname && strstr(hi.dli_fname, "FnMacTweak")))) {
-                ((void (*)(id, SEL, id))gRealSetMouseMovedHandler)(liveInput, sel_registerName("setMouseMovedHandler:"), hToInstall);
+                ((void (*)(id, SEL, id))objc_msgSend)(liveInput, sel_registerName("setMouseMovedHandler:"), hToInstall);
                 NSLog(@"[FnKBMBridge] installed scaled native mouseMovedHandler on mouseInput=%p", liveInput);
             }
             gUnwrappedMouseMoved = YES;

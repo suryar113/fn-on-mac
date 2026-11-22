@@ -244,3 +244,30 @@ patcher phase — its 500 ms tick only tails the log until the first
 `ECommonInputMode` transition appears (HUD up), then enables
 input/display/cursor work. Keeps bridge main-queue activity out of the
 patcher's way entirely.
+
+## External-mouse handler fix (why look died on external mice)
+
+macOS enumerates trackpad and external mouse as **separate `GCMouse`
+devices**, each with its own `GCMouseInput`. FnMacTweak captures only one
+and leaves its dead-end `mouseMovedHandler` on the other — so whichever
+device isn't "current" gets look silently eaten.
+
+The bridge installs the scaled native handler on **every** input returned
+by `+[GCMouse mice]` (plus FnMacTweak's captured input), checked every
+500 ms tick so hot-plugged mice are covered too. Any input whose current
+handler is nil or points into FnMacTweak gets the game handler (wrapped
+for `fnsens.txt` scaling); game/bridge handlers are left alone.
+
+Two gotchas found live:
+
+- Install via the **normal `setMouseMovedHandler:` selector**, not the
+  recovered raw IMP — FnMacTweak's swizzled setter forwards on
+  non-captured inputs, while the raw IMP recovered from its save slot
+  silently no-ops there (install appeared to succeed, handler unchanged).
+- The 500 ms re-check also self-heals: if FnMacTweak ever re-asserts its
+  handler, the next tick puts ours back.
+
+Live diagnosis recipe: `e -l objc -O -- (id)[GCMouse mice]`, then per
+device `-mouseInput` → `-mouseMovedHandler`, `invoke` = `*(void**)(block
++ 0x10)` → `image lookup -a` — FnMacTweak.dylib = dead-end (broken),
+FortniteClient-IOS-Shipping or FnKBMBridge.dylib = working.
