@@ -1,84 +1,120 @@
-# X/Twitter drafts
+# X drafts (humanized, engagement-tuned)
 
-Two options: post the journey now (build-in-public), or hold for the
-victory shot. The win post will do 10x the numbers — a thread ending in an
-actual match screenshot is the difference between "neat" and viral.
+X shows no markdown, so bold = voice. Short lines, real numbers, first
+person, no AI tells. Each tweet stays under 280 chars. Pick the version
+that matches where the project actually is when you post.
+
+## The two rules that decide reach
+
+1. **Tweet 1 is 90% of the result.** Put the screenshot or clip in it. A
+   Fortnite window with obvious macOS chrome around it, or a 10s screen
+   recording, beats any wording.
+2. **Post Tue-Thu, 9-11am ET.** Then reply to your own thread with the
+   GitHub link instead of putting it in tweet 1 (outlinks in the opener
+   get throttled).
 
 ---
 
-## Option A — post NOW (progress teaser, single post or short thread)
+## VERSION B: post when it works (the viral one)
 
-**Post 1 (hook):**
+**1/ (hook + screenshot or clip)**
 
-> Fortnite has no macOS version. Epic delisted it years ago.
+> Fortnite doesn't run on Mac. Epic made sure of it.
 >
-> So I took the iOS build and I'm making it run natively on Apple Silicon — patching the binary by hand, one self-destruct at a time.
+> So I took the iOS app and ran it on macOS anyway. Native, Apple Silicon, no emulator.
 >
-> It's alive. Here's what it took: 🧵
-
-**Post 2:**
-
-> macOS can run iOS apps via Catalyst — Epic just opts out. The runtime doesn't care about the App Store policy, so the blockers are all in the binary:
+> [screenshot of a match running]
 >
-> — it calls exit() on its own integrity checks
-> — a "device viability" check sees 0GB RAM (iOS API quirk under Catalyst) and throws a modal alert + quit
+> Here's everything it took 🧵
+
+**2/**
+
+> macOS can run iOS apps through Catalyst. Epic opts Fortnite out. The opt-out is an App Store policy flag, and the runtime doesn't care about it. The real defenses are inside the binary, and they all end the same way: the game calls exit() on itself.
+
+**3/**
+
+> First wall: signature. amfi, the kernel's signing enforcer, rejects the app unless it has a real Apple-issued provisioning profile. Ad-hoc signing plus a plist-format provision record gets past it. Ugly, but it boots.
+
+**4/**
+
+> Then the game kills itself. Twice. Two different self-checks, two different exit() sites.
 >
-> Found every exit site with lldb, NOP'd the call, RET'd the kill stubs.
-
-**Post 3:**
-
-> Current boss fight: the viability alert loops. My fix — a constructor-loaded dylib injected straight into the Mach-O header that lies to the game:
+> lldb, breakpoint on __exit, run it, read the backtrace, patch the bytes:
 >
-> NSProcessInfo.physicalMemory → 16GB
-> MTLDevice.name → "Apple A17 Pro"
+> NOP'd the check call at 0x64fe28
+> RET'd the kill stubs at 0xac527c0 and 0xac53120
 >
-> Still fighting it — the check reads deeper than ObjC. Full writeup when it works.
+> Three instructions. Now it stays up.
 
-**Post 4 (CTA):**
+**5/**
 
-> Writeup + patch table + the spoof dylib source:
+> Next boss fight: a modal alert looping "this device can't run Fortnite." The viability check reads physical memory, and under Catalyst the iOS API returns 0.0 GB. The game looks at your 36GB Mac and concludes it's a potato.
+
+**6/** (fill in with whatever actually defeats it)
+
+> Fix: a dylib injected straight into the Mach-O header that lies to the check. [mechanism once confirmed: e.g. physicalMemory reports 16GB, GPU reports A17 Pro / hooked the C++ sysctl layer]
+
+**7/**
+
+> The last wall is the one that might be unbeatable: the match-join kick. If it's client-side, it falls like the rest. If Epic's servers verify the device, no binary patch saves it. [result once tested]
+
+**8/**
+
+> Writeup, byte-level patch table, dylib source. Everything except Epic's files:
+>
 > github.com/<you>/fortnite-on-macos
 >
-> (If you're seeing this and it ends with a match screenshot — it worked.)
+> I post the patches as I find them. @<you>
 
 ---
 
-## Option B — HOLD for the win (the viral version)
+## VERSION A: postable NOW (build in public)
 
-Only post this when there's a clip/screenshot of an actual match running.
+**1/ (hook + screenshot of the looping alert or the running window)**
 
-**Post 1:**
-
-> Fortnite on macOS. Native. No emulator. No Epic permission.
+> Epic delisted Fortnite on Mac years ago. I'm running the iOS build on macOS right now, patching out every exit() Epic planted to stop me.
 >
-> [screenshot/video of a match on the Mac]
+> It launches. It renders. It fights back. Thread 🧵
+
+**2/**
+
+> The setup: take the iOS IPA, sign it for Catalyst, run it like a native app. The defenses are all in the binary: it calls exit() on itself if the signature smells wrong, then again when it decides your Mac isn't a real iPhone.
+
+**3/**
+
+> Killed the self-destructs first. lldb breakpoint on __exit, read the backtraces, patch three instructions by hand: one NOP'd call site, two stubs force-retired with RET. Game stays alive indefinitely after that.
+
+**4/**
+
+> Current wall: device viability. The iOS memory API returns 0.0GB under Catalyst, so Fortnite throws "this device can't run Fortnite" on a loop. Built a dylib that spoofs 16GB + an A17 Pro GPU, injected into the Mach-O header itself. Check reads deeper than ObjC, so round 2 is the C++ layer.
+
+**5/**
+
+> Why this can work at all: the iOS build has no Easy Anti-Cheat. That's the PC build. Everything Epic checks here is client code, and client code can be patched. The open question is whether match-join is verified server-side. If it is, that's the wall.
+
+**6/**
+
+> Documenting the whole thing, patch offsets and all: github.com/<you>/fortnite-on-macos
 >
-> The iOS binary, a couple of ARM64 patches, and one lying dylib. How it works: 🧵
-
-**Post 2:** the gate list — signature → self-exit → viability → match-join, one line each, "each one an exit() call Epic planted for exactly this"
-
-**Post 3:** the lldb technique — `breakpoint set -b __exit`, catch where the game kills itself, patch in hex
-
-**Post 4:** the viability fix — injected dylib, spoofs memory + GPU identity to the ObjC layer (add final mechanism once it actually works)
-
-**Post 5:** honest limitations — no EAC on iOS builds (that's why this is possible at all), match-join check may be server-side, could break any update, ToS caveat
-
-**Post 6:** repo link
+> If this ends with a match screenshot, you'll know it worked.
 
 ---
 
-## Screenshot checklist for the post
+## Reply-to-yourself add-ons (post after the thread, they bump it)
 
-- [ ] Fortnite window running on the Mac (obvious macOS chrome around it)
-- [ ] Activity Monitor / `ps` showing `FortniteClient-IOS-Shipping` as a native process
-- [ ] The alert looping (if posting Option A) — good "in progress" proof
-- [ ] Match in progress (required for Option B)
-- [ ] The byte-diff table from docs/PATCHES.md renders nicely as an image
+- The byte diff screenshot: `56 fe d6 95` → `1f 20 03 d5` caption
+  "Fortnite's self-destruct, before and after"
+- The provisioning rabbit hole: "side quest: had to build an Apple
+  developerservices2 client to mint provisioning profiles. Apple's
+  session had expired, so the whole thing is one Sideloadly re-login
+  away from fully legit signing"
+- Poll: "will Epic's servers let a Catalyst client into a match? yes/no"
 
-## Honest notes
+## What not to do
 
-- Don't claim "first ever" — the FnMac community project exists; your angle
-  is *making it work on 43.10 / this macOS version* + the writeup quality.
-  Credible > grandiose.
-- If match-join turns out server-side blocked, "I got it to lobby, here's
-  why the wall exists" is still a good post — just a different ending.
+- Don't say "first ever." The FnMac community tweak exists and did the
+  crash/update/kick-fix dylibs. Your angle: 43.10 on current macOS, the
+  exit-path binary patches, and a real writeup.
+- Don't claim it works before a match screenshot exists. "In progress,
+  here's every wall" is credible. Overclaiming gets community-noted.
+- Skip hashtags. One at most. They read as spam on technical posts.
