@@ -222,3 +222,25 @@ expr -- (void)system("tail -5 ~/Library/Containers/*/Data/Documents/FortniteGame
 
 Bridge log lines are `NSLog`'d with `[FnKBMBridge]` — visible in Console.app
 or `log stream --predicate 'process == "FortniteClient-IOS-Shipping"'`.
+
+## Known issue: FnMacUpdateFix stalls the patcher (remote dependency)
+
+`Frameworks/FnMacUpdateFix-V0.5.8-beta.dylib` (weak LC_LOAD reference, part
+of the tweaked IPA — NOT ours) fetches
+`github.com/AlexGRDev/FnMacUpdateFix/releases/latest/download/manifest.json`
+at boot to decide on update checks. When that release asset went away
+(404), the EarlyStartupPatcher began wedging deterministically: install
+bundles (`CosmeticPreInstall`, `FatCosmo`, `GFP_BaseInstallRoot`,
+`GFP_BlitzRoot`) mount their on-demand TOCs, then the request never
+finishes — frame counter frozen, only "Network path changed" heartbeats.
+
+**Fix: delete the dylib from `Frameworks/` and re-sign the bundle.** The
+reference is weak so the game doesn't miss it. (Removing it also removes
+its update-block protection — if Epic ships a new build, the game may
+prompt to update; declining is fine since a new IPA is needed anyway.)
+
+Related hardening in `FnKBMBridge`: the bridge now stays inert during the
+patcher phase — its 500 ms tick only tails the log until the first
+`ECommonInputMode` transition appears (HUD up), then enables
+input/display/cursor work. Keeps bridge main-queue activity out of the
+patcher's way entirely.

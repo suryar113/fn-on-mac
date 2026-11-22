@@ -19,6 +19,7 @@ static dispatch_source_t gTimer = NULL;
 uint8_t gFnPointerLock = 0;
 uint8_t gFnAlwaysPreserveIndirectTouch = 0;
 static uint8_t gGameWantsLock = 0;
+static BOOL gGameUIReady = NO;
 float gFnMouseScale = 1.0f;
 static id sMoveWrapBlock = nil;
 
@@ -438,6 +439,38 @@ static void FnKBMApply(void) {
     FnKBMResolve();
     InstallDisplaySwizzles();
 
+    // Auto-lock: tail FortniteGame.log for the engine's own input-mode transitions.
+    // "New (ECommonInputMode::Game)" = gameplay (lock); "New (ECommonInputMode::All)" or
+    // "::Menu)" = UI open (unlock). bShowMouseCursor is avoided — it also flips during ADS.
+    static NSFileHandle *sLogFH = nil;
+    if (!sLogFH) {
+        NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:
+                       @"Documents/FortniteGame/Saved/Logs/FortniteGame.log"];
+        sLogFH = [NSFileHandle fileHandleForReadingAtPath:p];
+        if (sLogFH) [sLogFH seekToEndOfFile];
+    }
+    NSString *logChunk = nil;
+    if (sLogFH) {
+        NSData *chunk = [sLogFH readDataToEndOfFile];
+        if (chunk.length > 0) {
+            logChunk = [[NSString alloc] initWithData:chunk encoding:NSUTF8StringEncoding];
+        }
+    }
+
+    // Gate: stay inert until the game UI is live. The install-bundle patcher
+    // races with main-queue work done during it (CG calls, swizzle installs,
+    // view walks) and loses completion events -> download wedges mid-way.
+    // First ECommonInputMode transition = HUD is up = safe to engage.
+    if (!gGameUIReady) {
+        if (logChunk && [logChunk rangeOfString:@"ECommonInputMode"].location != NSNotFound) {
+            gGameUIReady = YES;
+            InstallInputHooks();
+            NSLog(@"[FnKBMBridge] game UI live — enabling input/display fixes");
+        } else {
+            return;
+        }
+    }
+
     // Mouse sensitivity knob: Documents/fnsens.txt (float, default 1.0)
     NSString *sv = [NSString stringWithContentsOfFile:
                     [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/fnsens.txt"]
@@ -451,20 +484,9 @@ static void FnKBMApply(void) {
         FixAllSceneViews();
     }
 
-    // Auto-lock: tail FortniteGame.log for the engine's own input-mode transitions.
-    // "New (ECommonInputMode::Game)" = gameplay (lock); "New (ECommonInputMode::All)" or
-    // "::Menu)" = UI open (unlock). bShowMouseCursor is avoided — it also flips during ADS.
-    static NSFileHandle *sLogFH = nil;
-    if (!sLogFH) {
-        NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:
-                       @"Documents/FortniteGame/Saved/Logs/FortniteGame.log"];
-        sLogFH = [NSFileHandle fileHandleForReadingAtPath:p];
-        if (sLogFH) [sLogFH seekToEndOfFile];
-    }
-    if (sLogFH) {
-        NSData *chunk = [sLogFH readDataToEndOfFile];
-        if (chunk.length > 0) {
-            NSString *s = [[NSString alloc] initWithData:chunk encoding:NSUTF8StringEncoding];
+    if (logChunk) {
+        NSString *s = logChunk;
+        {
             NSRange g = [s rangeOfString:@"New (ECommonInputMode::Game)" options:NSBackwardsSearch];
             NSRange m = [s rangeOfString:@"New (ECommonInputMode::All)" options:NSBackwardsSearch];
             NSRange mm = [s rangeOfString:@"New (ECommonInputMode::Menu)" options:NSBackwardsSearch];
@@ -529,8 +551,6 @@ __attribute__((constructor)) static void FnKBMBridgeInit(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         FnKBMResolve();
-        InstallInputHooks();
-        EnsureCursorFree();
         FnKBMApply();
 
         // Always unlock on focus loss
