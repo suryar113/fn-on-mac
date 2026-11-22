@@ -67,6 +67,14 @@ re-locks on return. Sensitivity: `scripts/set_sens.sh` or write
 - App must be frontmost/active for clicks — activation eats the first
   click on an inactive app (normal macOS behavior, but the app can lose
   activation more easily than a real Mac app).
-- Occasional hitches observed; reduced by throttling the scene-view sweep.
-  If you get a reproducible freeze, check the log tail and Console.app for
-  `[FnKBMBridge]` lines before suspecting the game.
+- Intermittent ~1 s hitches: `HITCHHUNTER` in the log shows
+  RHI/render-thread stalls — Metal shader/PSO compiles on first
+  encounter + UE GC pauses. They shrink as the shader cache warms.
+  Keep free disk space; a lower graphics preset reduces variant count.
+- Sprint can "untoggle" mid-session — it rides FnMacTweak's virtual
+  controller (Shift → vctrl button) whose held-button state can desync.
+  Re-press Shift, or enable *Sprint By Default* in Fortnite's Movement
+  settings to bypass the toggle path. A stray Caps Lock enables
+  FnMacTweak's Typing Mode (all binds off) — tap it again if binds die.
+- FnMacTweak hotkeys are live in-game: Caps Lock = typing mode,
+  `P` = tweak menu, `T` = direct-mouse toggle (bridge forces it back off).

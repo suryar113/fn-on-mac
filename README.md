@@ -54,28 +54,171 @@ doesn't satisfy.
 | 7. Input | FnMacTweak's "direct mouse" mode swallows all clicks; its captured handler dead-ends mouse deltas; button suppression kills LMB/RMB | **Solved** — `FnKBMBridge.dylib` routes real native input |
 | 8. Cursor | iOS build never requests pointer lock; cursor must capture in gameplay and release on menus | **Solved** — lock driven off the engine's own input-mode log transitions |
 
+## Set it up
+
+Prereqs: Apple Silicon Mac on macOS 15.1+, Xcode CLT
+(`xcode-select --install`), and a patched 43.10 IPA from FnMacAssistant
+(table above). Everything runs locally; nothing here touches Epic's
+servers beyond the game's own traffic.
+
+**1. Extract the app.**
+
+```bash
+unzip Fortnite-43.10_*_patched.ipa -d extracted
+mv extracted/Payload/FortniteClient-IOS-Shipping.app app/
+```
+
+Keep `app/Frameworks/` as shipped — the tweaked IPA's `FnMac*.dylib` set
+does keyboard/controller mapping and the crash/update fixes. Our work
+plugs in *alongside* it, not instead of it.
+
+**2. Patch the executable.** Five byte-level edits in
+`FortniteClient-IOS-Shipping` — the full offset/byte table (old bytes →
+new bytes + what each does) is in `docs/PATCHES.md`. In short:
+
+- `0x64fe28`, `0xac527c0`, `0xac53120` — kill three self-exit paths
+- `0x9d42fa8` — `TBNZ w0,#0` → `B` over the device-viability fail path
+- `0xbf10264`, `0xbf1039a` — rename two `Fort.Mobile.120FPS.*` UTF-16
+  CVar strings (data patch, not code)
+
+Then inject two `LC_LOAD_DYLIB` commands into Mach-O header slack
+(`@rpath/FnViabilityFix.dylib`, `@rpath/FnKBMBridge.dylib`, `ncmds` +2 —
+the existing `LC_RPATH` resolves `@rpath` through
+`@executable_path/Frameworks`). `docs/PATCHES.md` documents how.
+
+**3. Build + install the bridge dylib.**
+
+```bash
+scripts/build_bridge.sh /path/to/FortniteClient-IOS-Shipping.app
+```
+
+Compiles `src/FnKBMBridge.m` for `arm64-apple-ios26.0-macabi`, drops it
+into `Frameworks/`, and re-signs **with the app's entitlements**. The
+`--entitlements` step is not optional — re-signing without it strips
+`com.apple.security.app-sandbox` and the app silently leaves its
+container (loses prefs, keybinds, download progress).
+
+**4. Sign the app.** Two working recipes — `docs/provisioning.md` covers
+the dev-cert path:
+
+```bash
+# Ad-hoc (what the working build uses — no Apple login needed):
+codesign -fs - --deep app/
+codesign -fs - --entitlements app/cyan.entitlements app/
+
+# Dev-signed (Sideloadly cert + embedded.mobileprovision):
+scripts/sign_fortnite.sh app/ --with-kernel-memory
+```
+
+**5. Launch + verify.**
+
+```bash
+open app/
+```
+
+Watch `Documents/FortniteGame/Saved/Logs/FortniteGame.log` inside the
+app's container (`~/Library/Containers/<uuid>/Data/Documents/`). First
+launch: content downloads (that's Epic's CDN, tens of GB), then Epic
+sign-in. `systemresolution resx="3024" resy="1900"` in the log = the
+display fix is live. If the app sits inactive and clicks don't land,
+`open` it again — macOS eats the first click on an inactive app.
+
+**6. Play.** WASD, mouse look, LMB fire, RMB ADS, real BR matches.
+Cursor auto-locks in gameplay, releases on Esc/Tab/M menus, re-locks on
+return. Sensitivity: `scripts/set_sens.sh` or write a float to
+`Documents/fnsens.txt` — live within ~0.5 s, no restart.
+
+Full detail for every step: `docs/REPRODUCE.md`.
+
 ## How it works
 
-**Gate 1 — signature.** Dev-signed + a real CMS provisioning profile is the
-clean path (`scripts/` + `docs/provisioning.md` — needs a live Apple dev
-session to mint the profile). The working shortcut: `codesign -fs-`
-(ad-hoc) on every nested binary inside-out, a restricted-entitlements-free
-entitlement set, and a plist-format `embedded.mobileprovision` — macOS's
-iOS-app loader accepts it for ad-hoc/dev-signed apps where the kernel
-rejects dev certs *with* restricted entitlements but no genuine CMS profile.
+**Signature (gate 1).** macOS's iOS-app loader wants either a dev
+signature + real CMS provisioning profile, or — the shortcut the working
+build uses — an ad-hoc signature over every nested Mach-O inside-out,
+then a final ad-hoc sign of the bundle *with* its entitlement plist.
+`cyan.entitlements` keeps `app-sandbox` + `kernel.*` (Fortnite wants >4 GB
+of VA). The plist-format `embedded.mobileprovision` the bundle carries is
+accepted for ad-hoc/dev-signed apps where the kernel rejects a dev cert
+with restricted entitlements but no genuine CMS profile.
 
-**Gates 2–3 — binary patches.** `lldb` + `breakpoint set -b __exit`, run,
-backtrace at each stop → find the call sites → patch. Five edits in the
-shipping binary (`docs/PATCHES.md` has the exact offset/byte table,
-including the viability `TBNZ`→`B` and two UTF-16 CVar renames).
+**Binary patches (gates 2–3).** `lldb` + `breakpoint set -b __exit`,
+run, backtrace at each stop → each `__exit` hit is a check calling exit on
+itself; patch the call site, repeat. The viability gate fell differently:
+`NSProcessInfo.physicalMemory` / `MTLDevice` swizzles (the original
+`FnViabilityFix` dylib — kept in `src/` as documentation of a failed
+approach) proved the check reads UE's *C++* platform layer
+(`sysctl`/`host_statistics`/IOKit), not ObjC. Flipping one conditional
+branch to unconditional leaves the check running but its fail path
+unreachable. Byte table: `docs/PATCHES.md`.
 
-**Gates 5–8 — the runtime layer.** `src/FnKBMBridge.m` is a second injected
-dylib that fixes everything the iOS build assumes wrongly about its
-environment: display scale + orientation, an audio-session deadlock, click
-routing, mouse-look handler unwrapping, button suppression, touch-type
-spoofing, cursor lock state machine, and a live-reloadable sensitivity file.
-The whole story — root causes, the FnMacTweak internals it cooperates with,
-and the lldb verification recipe — is in **`docs/RUNTIME.md`**.
+**Runtime layer (gates 5–8).** `FnKBMBridge.dylib` is a small ObjC dylib
+injected via `LC_LOAD_DYLIB`. It doesn't replace FnMacTweak — it repairs
+the things FnMacTweak breaks on macOS. Constructor installs display +
+audio swizzles; a 500 ms main-queue timer keeps the fixes enforced:
+
+- **Display:** force `UINSSceneView` scale to 1.0 (beats the 0.77
+  "iPad-on-Mac" scale → native retina), and every orientation getter
+  (`UIWindowScene`, `UIDevice`, `UIApplication`, `IOSViewController`) to
+  landscape.
+- **Audio:** swizzle `AVAudioSession.setCategory*` so
+  `PlayAndRecord`→`Playback` — PlayAndRecord deadlocks CoreAudio on
+  modern macOS.
+- **Clicks:** FnMacTweak's "direct mouse" mode runs an `NSEvent` local
+  monitor that returns `nil` — eats every click. The bridge pins its
+  `isGCMouseDirectActive` global to 0 and clears its per-button
+  suppression tags so native LMB/RMB/MMB/aux delivery works.
+- **Mouse look:** FnMacTweak captures `GCMouseInput` and installs a
+  handler that dead-ends deltas when direct-mode is off. The bridge
+  recovers GameController's real `setMouseMovedHandler:` IMP (FnMacTweak
+  saves it at a fixed offset), restores it, and installs a wrapper around
+  the game's *own* handler — on **every** `GCMouse` device, because
+  trackpad and external mice are separate objects and the non-current one
+  keeps the dead-end handler. Real `GCMouse` deltas, scaled — not a
+  virtual touchstick.
+- **Cursor lock:** the iOS build never asks for pointer lock. The bridge
+  hooks `IOSViewController.prefersPointerLocked` and drives it off the
+  engine's own `ECommonInputMode` log transitions — `::Game` → lock,
+  `::All`/`::Menu` → unlock. ADS also emits `Game→All` briefly, so unlock
+  is suppressed while RMB is held. `CGDisplayShowCursor` +
+  `CGAssociateMouseAndMouseCursorPosition` keep the cursor free when
+  unlocked; focus loss always releases.
+- **Sensitivity:** `Documents/fnsens.txt`, re-read every tick, multiplies
+  deltas in the mouse wrapper — no rebuild, no restart.
+- **Touch type:** `UITouch.type` is normalized so FnMacTweak's
+  synthesized touches don't confuse the game's input router while
+  locked — and pass through unmodified when unlocked (menus need taps).
+
+The full root-cause writeup, the FnMacTweak symbol map it cooperates
+with, and the lldb verification recipe: `docs/RUNTIME.md`.
+
+## Daily use
+
+```bash
+open app/                                    # launch
+pkill -f FortniteClient                      # quit
+echo 1.3 > ".../Documents/fnsens.txt"        # sensitivity, live
+scripts/set_sens.sh 1.3                      # same thing
+```
+
+## Known quirks
+
+- **Intermittent ~1 s hitches.** `HITCHHUNTER` in the log shows
+  RHI/render-thread stalls — mostly Metal shader/PSO compiles on first
+  encounter, plus UE GC pauses. They shrink as the shader cache warms and
+  across sessions. Keep free disk space; lower the graphics preset to
+  reduce variant count. Not a bug in the patch layer — it's the engine on
+  an unsupported platform.
+- **Sprint toggle glitches.** Sprint goes through FnMacTweak's virtual
+  controller (Shift → vctrl sprint button). Observed: sprint can
+  "untoggle" mid-session — likely its held-button state desyncing.
+  Workarounds: re-press Shift; enable *Sprint By Default* in Fortnite's
+  Movement settings (bypasses the toggle entirely); if FnMacTweak's
+  Typing Mode got toggled by a stray Caps Lock, tap Caps Lock again.
+- **First click eaten.** If the app isn't frontmost, macOS consumes the
+  activating click — `open` it (or click its Dock icon) first.
+- **FnMacTweak hotkeys are live.** Caps Lock = typing mode (all binds
+  off), `P` = tweak menu, `T` = direct-mouse toggle (bridge forces it
+  back off every 500 ms).
 
 ## Repo layout
 
@@ -102,8 +245,10 @@ scripts/mint_profile.py   Apple developerservices2 profile minter
 ## Credit / prior art
 
 Built on top of the **FnMac community tweak** (the `FnMac*.dylib` set that
-ships in the tweaked IPA — crash fix, update fix, kick fix, KBM support).
+ships in the tweaked IPA — crash fix, update fix, kick fix, KBM support)
+and **FnMacAssistant** (isacucho) for the patched IPA distribution.
 This project extends it: the exit-path and viability binary patches, the
 input-handler unwrap that makes the mouse behave natively instead of
-emulating a touchstick, the display/audio/sandbox fixes, and the cursor-lock
-state machine are new work done against Fortnite **43.10** on macOS 26/27.
+emulating a touchstick, the display/audio/sandbox fixes, and the
+cursor-lock state machine are new work done against Fortnite **43.10** on
+macOS 26/27.
