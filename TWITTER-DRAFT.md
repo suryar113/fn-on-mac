@@ -50,13 +50,15 @@ that matches where the project actually is when you post.
 
 > Next boss fight: a modal alert looping "this device can't run Fortnite." The viability check reads physical memory, and under Catalyst the iOS API returns 0.0 GB. The game looks at your 36GB Mac and concludes it's a potato.
 
-**6/** (fill in with whatever actually defeats it)
+**6/**
 
-> Fix: a dylib injected straight into the Mach-O header that lies to the check. [mechanism once confirmed: e.g. physicalMemory reports 16GB, GPU reports A17 Pro / hooked the C++ sysctl layer]
+> The ObjC spoof didn't work — the check reads UE's C++ platform layer, not the APIs I hooked. So I stopped lying to it and just removed its teeth: patched one conditional branch at 0x9d42fa8 to an unconditional jump over the fail path. The check still runs. It just can't say no.
 
 **7/**
 
-> The last wall is the one that might be unbeatable: the match-join kick. If it's client-side, it falls like the rest. If Epic's servers verify the device, no binary patch saves it. [result once tested]
+> The last wall was the one that could've been unbeatable: the match-join kick. If Epic's servers verified the device, no binary patch saves it.
+>
+> They don't. Signed in, queued, played a real Battle Royale match. Mouse, keyboard, ADS, the works.
 
 **8/**
 
