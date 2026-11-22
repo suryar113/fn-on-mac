@@ -13,8 +13,25 @@ LMB fire / RMB ADS, auto-locking cursor, tunable sensitivity, and correct
 > This repo is a research writeup + the *original* tooling built for it
 > (patch notes, dylib sources, signing scripts). It contains **no Epic
 > game files** — no IPA, no binaries, no assets. You need your own copy of
-> the game. This is for education/research; bypassing platform restrictions
-> is at your own risk and almost certainly against Epic's ToS.
+> the game. This is for education/research and interoperability on hardware
+> you own; running this almost certainly violates Epic's ToS and can get
+> your account/device banned — use a throwaway Epic account, never your main.
+> Publishing the method is believed lawful (no copyrighted files, same
+> category as PlayCover / FnMacAssistant / jailbreak research), but that is
+> a judgment, not legal advice.
+
+## Where the pieces come from
+
+| Piece | Source | What it is |
+|---|---|---|
+| Patched iOS build (43.10, "tweaked" + "KBM" variants) | **FnMacAssistant** — `github.com/isacucho/FnMacAssistant` (public GitHub releases) | Community tool that distributes Epic's iOS binary pre-injected with the `FnMac*.dylib` set (tweak, crash fix, kick fix, update fix, KBM support). This project starts from those IPAs. |
+| Game content (~tens of GB of chunks) | **Epic's own CDN** — `download.epicgames.com` | FnMacAssistant's bundled `fort-dl` fetches `Full.ini` + chunk manifests from Epic's public CDN — the same endpoint the official launcher uses, no auth, no circumvention. |
+| Signing | Sideloadly (dev-cert path) or `codesign -fs-` (ad-hoc shortcut) | See `docs/provisioning.md` for why dev signing needs one fresh Apple login. |
+| The patches + `FnKBMBridge.dylib` | **This repo** | New work. `docs/PATCHES.md`, `docs/RUNTIME.md`, `src/`. |
+
+Not linking the IPA mirror directly on purpose: the binary is Epic's
+copyrighted file. FnMacAssistant is the public tool that handles it — get
+it there, not here.
 
 ## The idea
 
@@ -64,6 +81,7 @@ and the lldb verification recipe — is in **`docs/RUNTIME.md`**.
 
 ```
 README.md                 this file
+docs/REPRODUCE.md         end-to-end: IPA -> patch -> inject -> sign -> play
 docs/PATCHES.md           exact byte-level patch table (code, data, header)
                           + FnMacTweak internal symbol map
 docs/RUNTIME.md           the post-boot fix layer: display, audio, input,

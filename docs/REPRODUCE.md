@@ -1,0 +1,72 @@
+# End-to-end reproduction
+
+How the working build was actually assembled, IPA to playable match.
+You need: Apple Silicon Mac, Xcode CLT (`xcode-select --install`), `lldb`,
+`codesign`, a patched 43.10 IPA from FnMacAssistant (see README "Where the
+pieces come from"), and this repo.
+
+## 1. Extract
+
+```
+unzip Fortnite-43.10_*_patched.ipa -d extracted
+mv extracted/Payload/FortniteClient-IOS-Shipping.app app/
+```
+
+The tweaked IPAs ship `Frameworks/` already populated with the FnMac dylib
+set — keep it.
+
+## 2. Patch the executable
+
+Apply every code + data patch in `PATCHES.md` (`xxd -r` or your hex editor,
+at the listed file offsets). Finding new sites yourself: `lldb -b` the app,
+`breakpoint set -b __exit`, `run`, `bt` at each stop — the game exits on its
+own check failures, so each `__exit` stop is a check to kill. The viability
+branch at `0x9d42fa8` was found the same way after the ObjC spoof dylib
+proved the check reads C++-side.
+
+## 3. Inject the dylibs
+
+Two `LC_LOAD_DYLIB` commands go into Mach-O header slack (details +
+offsets in `PATCHES.md`):
+
+- `@rpath/FnViabilityFix.dylib` — build `src/FnViabilityFix.m`
+- `@rpath/FnKBMBridge.dylib` — `scripts/build_bridge.sh <app>` builds,
+  installs into `Frameworks/`, and signs correctly (don't skip the
+  `--entitlements` step — see below)
+
+## 4. Sign
+
+Inside-out, every Mach-O first, then the bundle. Two working recipes:
+
+- **Ad-hoc:** `codesign -fs -` each dylib/framework/appex, then
+  `codesign -fs - --deep <app>`, then **critically**
+  `codesign -fs - --entitlements <app>/cyan.entitlements <app>`.
+- **Dev-signed:** `scripts/sign_fortnite.sh <app> --with-kernel-memory`
+  (needs a live Apple dev session — `docs/provisioning.md`).
+
+Dropping `com.apple.security.app-sandbox` moves Documents out of the
+container and silently loses prefs + download progress.
+
+## 5. Launch + verify
+
+`open <app>` — re-`open` if it suspends or clicks don't land (app must be
+active). Verify in the log
+(`Documents/FortniteGame/Saved/Logs/FortniteGame.log`):
+`systemresolution resx="3024" resy="1900"` = display fix live. lldb
+verification recipe in `RUNTIME.md §cheat-sheet`.
+
+## 6. Play
+
+Sign in (throwaway Epic account). In-match: WASD move, mouse look, LMB
+fire, RMB ADS. Cursor auto-locks on gameplay, releases on Esc/Tab/M menus,
+re-locks on return. Sensitivity: `scripts/set_sens.sh` or write
+`Documents/fnsens.txt` — live in ~0.5 s.
+
+## Known remaining quirks
+
+- App must be frontmost/active for clicks — activation eats the first
+  click on an inactive app (normal macOS behavior, but the app can lose
+  activation more easily than a real Mac app).
+- Occasional hitches observed; reduced by throttling the scene-view sweep.
+  If you get a reproducible freeze, check the log tail and Console.app for
+  `[FnKBMBridge]` lines before suspecting the game.
