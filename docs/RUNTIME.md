@@ -266,6 +266,11 @@ Two gotchas found live:
   silently no-ops there (install appeared to succeed, handler unchanged).
 - The 500 ms re-check also self-heals: if FnMacTweak ever re-asserts its
   handler, the next tick puts ours back.
+- The install test must be "not provably the game's own handler" (invoke
+  resolves into the FortniteClient image) — NOT "dladdr says FnMacTweak".
+  FnMacTweak's handler sometimes fails `dladdr` entirely (image outside
+  dyld's registry); a positive-identification check that requires dladdr
+  to succeed skips the install and leaves look dead on that device.
 
 Live diagnosis recipe: `e -l objc -O -- (id)[GCMouse mice]`, then per
 device `-mouseInput` → `-mouseMovedHandler`, `invoke` = `*(void**)(block

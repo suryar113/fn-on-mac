@@ -366,8 +366,14 @@ static void UnwrapNativeMouseMovedHandler(void) {
             if (!hToInstall) break;
             id h = ((id (*)(id, SEL))objc_msgSend)(liveInput, sel_registerName("mouseMovedHandler"));
             void *inv = h ? *(void **)((__bridge void *)h + 0x10) : NULL;
+            // Install unless the current handler provably belongs to the game
+            // itself. A dladdr failure must NOT skip the install — FnMacTweak's
+            // dead-end handler sometimes fails to resolve (image registered
+            // outside dyld's list), and skipping leaves look dead on that
+            // device forever.
             Dl_info hi;
-            if (hToInstall != h && (!inv || (dladdr(inv, &hi) && hi.dli_fname && strstr(hi.dli_fname, "FnMacTweak")))) {
+            BOOL isGameHandler = inv && dladdr(inv, &hi) && hi.dli_fname && strstr(hi.dli_fname, "FortniteClient");
+            if (hToInstall != h && !isGameHandler) {
                 ((void (*)(id, SEL, id))objc_msgSend)(liveInput, sel_registerName("setMouseMovedHandler:"), hToInstall);
                 NSLog(@"[FnKBMBridge] installed scaled native mouseMovedHandler on mouseInput=%p", liveInput);
             }
