@@ -16,6 +16,7 @@ there are no other code or data edits.
 | `0x9d42fa8` | `__TEXT,__text` | `e0 03 00 37` | `1f 00 00 14` | `TBNZ w0, #0, +0x7c` → `B +0x7c`. The viability-fail branch becomes unconditional — **`CheckForDeviceViability` can no longer take its failure path.** This is what actually killed gate 3. |
 | `0xac527c0` | `__TEXT,__stubs` | `50 b9 00 90` | `c0 03 5f d6` | `ADRP x16,..` → `RET`. Early-returns a tail-call stub (`ADRP x16; LDR x16,[x16,#..]; BR x16`) on the alert/kill path. |
 | `0xac53120` | `__TEXT,__stubs` | `30 b9 00 f0` | `c0 03 5f d6` | Same stub shape, second site (`0x960` bytes later) — the second exit path. |
+| `0x75969e4` | `__TEXT,__text` | `f4 27 9f 1a` | `34 00 80 52` | `CSET w20, lo` → `MOV w20, #1`. Forces `bWasSuccess=1` in the background-download completion handler (`FApplePlatformHttpBackgroundSessionDelegate` → on-complete). See note below — fixes on-demand island/chunk installs (`ConnectivityError` on byte-perfect files). |
 
 How the exit sites were found: `lldb -b`, `breakpoint set -b __exit`, `run`,
 `bt` at each stop. The game exits cleanly on its own check failures;
@@ -33,6 +34,29 @@ radius — that's why a `B` patch was chosen over rebalancing the check's
 return value: `w0`'s bit 0 was the raw "is viable" verdict, and forcing the
 jump is equivalent to the verdict always being true without having to know
 what else reads `w0`.
+
+The `0x75969e4` patch (the "bWasSuccess gate"): the completion handler
+loads a `shared_ptr` to the response impl at `[sp,#0x50]`, calls its
+`vtable[0]` (`GetResponseCode`), and sets `bWasSuccess = (code - 200) < 7`
+— i.e. `code` in `[200,206]`. On Catalyst the impl pointer is NULL when a
+background `NSURLSessionDownloadTask` completes (the daemon hands off the
+temp file but the session materializes no response object the same way it
+does on real iOS), so the `cbnz` takes the NULL path and `w20` stays 0.
+Every chunk then logs `bWasSuccess:0` → `ConnectivityError` even though
+the bytes on disk are verified-correct. The `MOV` forces success
+regardless; Epic's own chunk-hash validation during the actual install
+still rejects genuinely-corrupt content. Sibling sites using the same
+`SUB #0xc8; CMP #0x7` sequence elsewhere in the binary (26 total) are
+left untouched — only this background-download completion path is
+forced.
+
+Found it: `LogIOSBackgroundDownload`'s `"Download Complete - RequestID:%ls |
+bWasSuccess:%d | ResponseTempLocation:%ls"` format string (`0x10b0e42be`)
+has one clean ADRP+ADD xref at `0x107596a4c`; the gate sits four
+instructions above it. The `"status code 201"` line in the delegate's own
+log is a *different* variable and is not the HTTP status (verified:
+identical chunk URL returns 200 over forced HTTP/3 from a Catalyst
+`NSURLSession`).
 
 ## Data patches (`__TEXT,__ustring`, UTF-16LE)
 
