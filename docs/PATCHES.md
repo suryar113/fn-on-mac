@@ -58,6 +58,17 @@ log is a *different* variable and is not the HTTP status (verified:
 identical chunk URL returns 200 over forced HTTP/3 from a Catalyst
 `NSURLSession`).
 
+NEXT GATE (found 2026-11-23, not yet patched): with `bWasSuccess:1` the
+chunk is still rejected — `InstallBundleSourceBPS: Failed to download Chunk
+%ls from CDN` logs at `0x104060738` inside a per-chunk results loop
+(`0x10406032c`). The `bl 0x104064190` in that block is only a
+log-verbosity check; the result status is stored upstream in the request
+object when the completion callback runs. The delegate-side `201` is
+almost certainly that stored `EDownloadStatus`-style field, not HTTP.
+Patch target: the store that writes the per-chunk result status from the
+completion callback (`blr x9` at `0x107596aa8`, x2 = bWasSuccess), or the
+read site upstream of `0x10406032c` — force it to Success.
+
 ## Data patches (`__TEXT,__ustring`, UTF-16LE)
 
 | File offset | Original string | Patched string | Effect |
