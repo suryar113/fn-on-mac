@@ -2,27 +2,67 @@
 
 How the working build was actually assembled, IPA to playable match.
 You need: Apple Silicon Mac, Xcode CLT (`xcode-select --install`), `lldb`,
-`codesign`, a patched 43.10 IPA from FnMacAssistant (see README "Where the
+`codesign`, a patched 43.11 IPA from FnMacAssistant (see README "Where the
 pieces come from"), and this repo.
 
 ## 1. Extract
 
 ```
-unzip Fortnite-43.10_*_patched.ipa -d extracted
+unzip Fortnite-43.11_*.ipa -d extracted
 mv extracted/Payload/FortniteClient-IOS-Shipping.app app/
 ```
 
 The tweaked IPAs ship `Frameworks/` already populated with the FnMac dylib
 set — keep it.
 
+### Getting the 43.11 IPA
+
+FnMacAssistant's in-app fetcher reads a GitHub gist that serves a
+`list.json` of current IPAs (3 variants per release: plain / Tweaked /
+KBM). Build on the **Tweaked** variant — the KBM IPA is a different
+baseline with its own injected input stack, and every patch offset here
+is measured against Tweaked.
+
+## 1b. Platform-tag every Mach-O (43.11+ requirement)
+
+Starting with 43.11 the IPA ships binaries tagged `platform 2` (iOS) in
+`LC_BUILD_VERSION`; macOS needs `platform 6` (Mac Catalyst). LaunchServices
+silently refuses iOS-tagged binaries — `open` returns success and nothing
+spawns. Flip the `platform` field (offset +8 in each `LC_BUILD_VERSION`
+command) on **every** Mach-O in the bundle:
+
+- the main executable, every `.appex`, every thin `Frameworks/*.dylib`
+- **both slices of FAT dylibs** (`FnMacCrashFix`, `FnMacTweak` ship FAT —
+  walk the `FAT_MAGIC` header and flip each slice's build-version command;
+  a thin-only pass leaves dyld unable to map them)
+- `CydiaSubstrate.framework` has no `LC_BUILD_VERSION` at all
+  (`LC_VERSION_MIN_IPHONEOS` only) — it can't be field-flipped; reuse the
+  Catalyst-built copy from a working 43.10 bundle (stable substrate ABI).
+
 ## 2. Patch the executable
 
 Apply every code + data patch in `PATCHES.md` (`xxd -r` or your hex editor,
-at the listed file offsets). Finding new sites yourself: `lldb -b` the app,
+at the listed file offsets — use the **43.11** table for the current IPA).
+Finding new sites yourself: `lldb -b` the app,
 `breakpoint set -b __exit`, `run`, `bt` at each stop — the game exits on its
 own check failures, so each `__exit` stop is a check to kill. The viability
-branch at `0x9d42fa8` was found the same way after the ObjC spoof dylib
-proved the check reads C++-side.
+branch (`0x9d42fa8` on 43.10 / `0x9d68c50` on 43.11) was found the same way
+after the ObjC spoof dylib proved the check reads C++-side.
+
+Relocating sites on a **new version**: Epic recompiles every release so raw
+context-matching fails. Two methods that worked for 43.10→43.11:
+- **Exit stubs** resolve by name via the indirect symbol table
+  (`__Exit`, `_exit` — `nm -m`/`otool -Iv` on the stubs section).
+- **The viability TBNZ** has a distinctive shape: scan `__text` for word
+  `e0030037` followed by `BL` + `CMP w0,#5` (`1f140071`). One hit on 43.11,
+  all eight neighboring instructions byte-identical to the 43.10 site.
+- **The bWasSuccess gate** relocates via its format string: find
+  `"Download Complete - RequestID:%ls…"` in `__cstring`, map to vaddr,
+  scan `__text` for the `ADRP x0; ADD x0,x0,#pageoff` xref, gate is ~`0x68`
+  above. (Careful decoding ADRP: mask is `0x90000000`, not `0x10000000` —
+  plain `ADR` shares the low bits.)
+- **ustring renames**: string search for the CVar names, patch the `79`
+  byte → `78` at the last character.
 
 ## 3. Inject the dylibs
 
@@ -46,6 +86,12 @@ Inside-out, every Mach-O first, then the bundle. Two working recipes:
 
 Dropping `com.apple.security.app-sandbox` moves Documents out of the
 container and silently loses prefs + download progress.
+
+> **43.11 note:** the IPA ships *its own* entitlements file with
+> dev-signing keys (`application-identifier`, `com.apple.provenance`) —
+> launchd rejects them for an ad-hoc sandboxed run (spawn silently fails).
+> Always sign with the bundle's `cyan.entitlements` (the sandbox set),
+> not the shipped file.
 
 ## 5. Launch + verify
 

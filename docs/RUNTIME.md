@@ -276,3 +276,15 @@ Live diagnosis recipe: `e -l objc -O -- (id)[GCMouse mice]`, then per
 device `-mouseInput` → `-mouseMovedHandler`, `invoke` = `*(void**)(block
 + 0x10)` → `image lookup -a` — FnMacTweak.dylib = dead-end (broken),
 FortniteClient-IOS-Shipping or FnKBMBridge.dylib = working.
+
+**Auto-fix on every launch (the manual-fix bug, fixed 43.11-era):** an
+earlier version of `UnwrapNativeMouseMovedHandler` had an early `break`
+when `g_originalMouseHandler` was NULL — which skipped installs on every
+input that *already held the game's native handler*, so look stayed dead
+until the handler was manually reinstalled. The loop now never
+early-breaks: if an input's current handler is provably the game's native
+one (`dladdr` resolves inside the FortniteClient image) it wraps *that*
+in-place per-input (scaled); otherwise it installs the global wrapped
+block. Per-input wrappers are tracked in a `CFMutableSet` so re-ticks
+don't stack wraps. Effect: mouse look works from first launch — no
+lldb/manual step.

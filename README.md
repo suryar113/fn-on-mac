@@ -8,7 +8,7 @@ binary patches and two injected dylibs where the game disagrees.
 Epic, reaches the lobby, and **joins real Battle Royale matches** with
 keyboard + mouse — native PC-style mouse look (not emulated touchstick),
 LMB fire / RMB ADS, auto-locking cursor, tunable sensitivity, and correct
-2× retina landscape rendering. Fortnite **43.10** on macOS 27, M3 Max.
+2× retina landscape rendering. Fortnite **43.11** on macOS 27, M3 Max.
 
 > This repo is a research writeup + the *original* tooling built for it
 > (patch notes, dylib sources, signing scripts). It contains **no Epic
@@ -24,7 +24,7 @@ LMB fire / RMB ADS, auto-locking cursor, tunable sensitivity, and correct
 
 | Piece | Source | What it is |
 |---|---|---|
-| Patched iOS build (43.10, "tweaked" + "KBM" variants) | **FnMacAssistant** — `github.com/isacucho/FnMacAssistant` (public GitHub releases) | Community tool that distributes Epic's iOS binary pre-injected with the `FnMac*.dylib` set (tweak, crash fix, kick fix, update fix, KBM support). This project starts from those IPAs. |
+| Patched iOS build (43.11, "tweaked" variant — KBM is a different baseline) | **FnMacAssistant** — `github.com/isacucho/FnMacAssistant` (public GitHub releases) | Community tool that distributes Epic's iOS binary pre-injected with the `FnMac*.dylib` set (tweak, crash fix, kick fix, update fix, KBM support). This project starts from those IPAs. |
 | Game content (~tens of GB of chunks) | **Epic's own CDN** — `download.epicgames.com` | FnMacAssistant's bundled `fort-dl` fetches `Full.ini` + chunk manifests from Epic's public CDN — the same endpoint the official launcher uses, no auth, no circumvention. |
 | Signing | Sideloadly (dev-cert path) or `codesign -fs-` (ad-hoc shortcut) | See `docs/provisioning.md` for why dev signing needs one fresh Apple login. |
 | The patches + `FnKBMBridge.dylib` | **This repo** | New work. `docs/PATCHES.md`, `docs/RUNTIME.md`, `src/`. |
@@ -57,14 +57,14 @@ doesn't satisfy.
 ## Set it up
 
 Prereqs: Apple Silicon Mac on macOS 15.1+, Xcode CLT
-(`xcode-select --install`), and a patched 43.10 IPA from FnMacAssistant
+(`xcode-select --install`), and a patched 43.11 IPA from FnMacAssistant
 (table above). Everything runs locally; nothing here touches Epic's
 servers beyond the game's own traffic.
 
 **1. Extract the app.**
 
 ```bash
-unzip Fortnite-43.10_*_patched.ipa -d extracted
+unzip Fortnite-43.11_*.ipa -d extracted
 mv extracted/Payload/FortniteClient-IOS-Shipping.app app/
 ```
 
@@ -72,14 +72,23 @@ Keep `app/Frameworks/` as shipped — the tweaked IPA's `FnMac*.dylib` set
 does keyboard/controller mapping and the crash/update fixes. Our work
 plugs in *alongside* it, not instead of it.
 
-**2. Patch the executable.** Five byte-level edits in
+**2. Patch the executable.** Byte-level edits in
 `FortniteClient-IOS-Shipping` — the full offset/byte table (old bytes →
-new bytes + what each does) is in `docs/PATCHES.md`. In short:
+new bytes + what each does, both 43.10 and 43.11 columns) is in
+`docs/PATCHES.md`. On 43.11, in short:
 
-- `0x64fe28`, `0xac527c0`, `0xac53120` — kill three self-exit paths
-- `0x9d42fa8` — `TBNZ w0,#0` → `B` over the device-viability fail path
-- `0xbf10264`, `0xbf1039a` — rename two `Fort.Mobile.120FPS.*` UTF-16
+- `0xacb5394`, `0xacb5cf4` — kill two self-exit paths
+- `0x9d68c50` — `TBNZ w0,#0` → `B` over the device-viability fail path
+- `0x75bcde4` — `CSET` → `MOV` forces `bWasSuccess` in the background
+  download completion handler (on-demand island/chunk installs)
+- `0xbf7f82a`, `0xbf7f960` — rename two `Fort.Mobile.120FPS.*` UTF-16
   CVar strings (data patch, not code)
+
+43.11-only prerequisite: **every Mach-O in the bundle must have
+`LC_BUILD_VERSION` platform `2`→`6`** (iOS → Mac Catalyst) or
+LaunchServices refuses to spawn it — including both slices of the FAT
+`FnMac*.dylib`s and `CydiaSubstrate.framework` (swap in a Catalyst-built
+copy; it has no build-version command). See `docs/REPRODUCE.md` §1b.
 
 Then inject two `LC_LOAD_DYLIB` commands into Mach-O header slack
 (`@rpath/FnViabilityFix.dylib`, `@rpath/FnKBMBridge.dylib`, `ncmds` +2 —
@@ -250,5 +259,5 @@ and **FnMacAssistant** (isacucho) for the patched IPA distribution.
 This project extends it: the exit-path and viability binary patches, the
 input-handler unwrap that makes the mouse behave natively instead of
 emulating a touchstick, the display/audio/sandbox fixes, and the
-cursor-lock state machine are new work done against Fortnite **43.10** on
+cursor-lock state machine are new work done against Fortnite **43.10/43.11** on
 macOS 26/27.

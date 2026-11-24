@@ -22,6 +22,7 @@ static uint8_t gGameWantsLock = 0;
 static BOOL gGameUIReady = NO;
 float gFnMouseScale = 1.0f;
 static id sMoveWrapBlock = nil;
+static CFMutableSetRef sInputWraps = NULL;
 
 // Saved originals
 static void (*gOrigSetFixedScale)(id, SEL, double) = NULL;
@@ -356,26 +357,38 @@ static void UnwrapNativeMouseMovedHandler(void) {
                 ((void (^)(id, float, float))oh)(m, dx * gFnMouseScale, dy * gFnMouseScale);
             } copy];
         }
-        id hToInstall = sMoveWrapBlock ? sMoveWrapBlock : origHandler;
         // Install on EVERY mouse device — trackpad and external mouse are
         // separate GCMouse objects, and the non-current one keeps the tweak's
         // dead-end handler otherwise. Use the normal setter: it stores on
         // every input (the tweak's swizzled setter forwards), while the
         // recovered raw IMP silently no-ops on non-captured inputs.
         for (id liveInput in AllMouseInputs()) {
-            if (!hToInstall) break;
             id h = ((id (*)(id, SEL))objc_msgSend)(liveInput, sel_registerName("mouseMovedHandler"));
+            if (!h || h == sMoveWrapBlock) { gUnwrappedMouseMoved = YES; continue; }
+            // If this input already runs one of OUR per-input wrappers, skip it.
+            if (sInputWraps && CFSetContainsValue(sInputWraps, (__bridge const void *)h)) { gUnwrappedMouseMoved = YES; continue; }
             void *inv = h ? *(void **)((__bridge void *)h + 0x10) : NULL;
-            // Install unless the current handler provably belongs to the game
-            // itself. A dladdr failure must NOT skip the install — FnMacTweak's
-            // dead-end handler sometimes fails to resolve (image registered
-            // outside dyld's list), and skipping leaves look dead on that
-            // device forever.
             Dl_info hi;
             BOOL isGameHandler = inv && dladdr(inv, &hi) && hi.dli_fname && strstr(hi.dli_fname, "FortniteClient");
-            if (hToInstall != h && !isGameHandler) {
+            // Priority 1: the input's own handler is provably the game's native
+            // one -> wrap THAT scaled (covers sensitivity on inputs the tweak
+            // never touched, and self-heals after any re-capture).
+            // Priority 2: tweak's dead-end / unresolvable handler -> install the
+            // global scaled wrapper around the saved original, if resolved.
+            id hToInstall = nil;
+            if (isGameHandler) {
+                if (!sInputWraps) sInputWraps = CFSetCreateMutable(NULL, 0, NULL);
+                id oh = h;
+                hToInstall = [^(id m, float dx, float dy) {
+                    ((void (^)(id, float, float))oh)(m, dx * gFnMouseScale, dy * gFnMouseScale);
+                } copy];
+                CFSetAddValue(sInputWraps, (__bridge const void *)hToInstall);
+            } else {
+                hToInstall = sMoveWrapBlock ? sMoveWrapBlock : origHandler;
+            }
+            if (hToInstall) {
                 ((void (*)(id, SEL, id))objc_msgSend)(liveInput, sel_registerName("setMouseMovedHandler:"), hToInstall);
-                NSLog(@"[FnKBMBridge] installed scaled native mouseMovedHandler on mouseInput=%p", liveInput);
+                NSLog(@"[FnKBMBridge] installed scaled mouseMovedHandler on mouseInput=%p (src=%s)", liveInput, isGameHandler ? "native" : "global");
             }
             gUnwrappedMouseMoved = YES;
         }
