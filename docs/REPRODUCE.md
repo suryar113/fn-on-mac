@@ -124,43 +124,63 @@ override the shipped profile. What works: **`[ConsoleVariables]` in
 (`[SystemSettings]` — where FnMacTweak puts its entries — is *below* it,
 which is why `r.MaterialQualityLevel=1` there stays dead).
 
-The working max-quality block (meshes/skins hold top LOD far out, native
-res, no dynamic-res drops, full texture mips, max shadows/GI):
+The working max-quality block, tuned to hold a clean 120 fps
+(meshes/skins hold top LOD far out, native res, no dynamic-res drops,
+full texture mips, big shadow distance — with the most expensive knobs
+pulled back to where a locked 120 survives):
 
 ```ini
 [ConsoleVariables]
+; -- resolution / upscaling: native panel res, no dynamic res drop
 sg.ResolutionQuality=100
 r.MobileContentScaleFactor=0
 r.ScreenPercentage=100
 r.DynamicRes.MinScreenPercentage=100
 r.DynamicRes.OperationMode=0
 r.TemporalAA.Upsampling=1
-r.MobileMSAA=4
+r.MobileMSAA=2
 r.PostProcessAAQuality=6
+; -- mesh / character LOD: skins + world meshes hold high LOD
 r.SkeletalMeshLODBias=-2      ; character/skin meshes forced 2 LODs up
-r.StaticMeshLODDistanceScale=0.25
-r.ViewDistanceScale=2
+r.StaticMeshLODDistanceScale=0.5
+r.ViewDistanceScale=1.5
 r.DetailMode=3
 foliage.DensityScale=1
 foliage.LODDistanceScale=1
 r.MorphTarget.Mode=1
 r.SkinCache.CompileShaders=1
+; -- textures / streaming: big pool + boost = no streaming hitches
 r.MaterialQualityLevel=1
 r.TextureStreaming=1
-r.Streaming.PoolSize=4096
+r.Streaming.PoolSize=8192
 r.Streaming.MipBias=-1
 r.MipMapLODBias=-1
+r.Streaming.Boost=3
 r.MaxAnisotropy=16
+; -- lighting / shadows / GI
 sg.GlobalIlluminationQuality=3
 sg.ShadowQuality=3
-r.ShadowQuality=4
-r.Shadow.DistanceScale=2
-r.Shadow.MaxCSMResolution=4096
+r.ShadowQuality=3
+r.Shadow.DistanceScale=1.5
+r.Shadow.MaxCSMResolution=2048
 r.LocalExposure=1
 r.Mobile.TonemapperUpscale=1
+; -- frame pacing: hard cap at panel rate, no mid-frame waits
+t.MaxFPS=120
+Fort.Mobile.MaxAllowedFrameRate=120
+r.FinishCurrentFrame=0
+; -- shave shader-compile hitches where the pipeline allows
+r.PSOPrecaching=1
+r.PSOPrecache.GlobalShaders=1
+; -- sim detail headroom
 fx.GPUSimulationTextureSizeX=1024
 fx.GPUSimulationTextureSizeY=1024
 ```
+
+If 120 still isn't stable: drop `r.ViewDistanceScale` → `1`,
+`r.MobileMSAA` → `0`, `r.SkeletalMeshLODBias` → `-1`. The shader-compile
+hitches (`HITCHHUNTER` RHI/render-thread stalls in the log) are
+independent of these settings and fade as the PSO cache warms.
 
 Applies on next launch. `GameUserSettings.ini` gets rewritten by the
 game on settings changes — the Engine.ini layer is the durable override;
