@@ -114,25 +114,44 @@ The settings UI `sg.*` sliders cap at Epic(3) but the **device profile
 clamps below that** — the game selects `[iPadPro8_13]` on Catalyst, whose
 `SetByDeviceProfile` CVars beat `SetByScalability`/`SetByGameSetting`
 (`r.DetailMode=0`, `r.MaterialQualityLevel=0`, `foliage.DensityScale=0`,
-`r.DynamicRes.MinScreenPercentage=50` are all force-clamped — check the
-`LogConsoleManager: ... ignored as it is lower priority` lines in the log).
+`r.DynamicRes.MinScreenPercentage=50`, `r.Streaming.PoolSize=16` are all
+force-clamped — check the
+`LogDeviceProfileManager: Pushing Device Profile CVar` lines in the log).
 
-`Documents/FortniteGame/Saved/Config/IOS/DeviceProfiles.ini` does NOT
-override the shipped profile. What works: **`[ConsoleVariables]` in
-`Documents/FortniteGame/Saved/Config/IOS/Engine.ini`** — it applies at
-`SetByConsoleVariablesIni` priority, *above* `SetByDeviceProfile`
-(`[SystemSettings]` — where FnMacTweak puts its entries — is *below* it,
-which is why `r.MaterialQualityLevel=1` there stays dead).
+**The only working override channel is the boot-hotfix pipe.**
+`Documents/FortniteGame/PersistentDownloadDir/HotfixForNextBoot.txt` is
+a plain file of `CVar=Value` lines (no section headers) that the engine
+loads + deletes very early in boot — *before* the device profile pushes —
+and applies at `SetByHotfix` priority, the top tier. Profile pushes for
+those CVar names are then rejected as lower priority, so the clamps lose.
 
-The working full-quality block (everything maxed — meshes/skins hold
-top LOD far out, native res, no dynamic-res drops, full texture mips,
-max shadows/GI — plus the frame-pacing entries that keep a consistent
-120 fps under that load):
+Dead channels (all verified in the 43.11 log — don't waste time on them):
+
+- `Saved/Config/IOS/Engine.ini` — **not in the config chain at all** on
+  iOS; `[ConsoleVariables]`/`[SystemSettings]` sections there never apply
+  (zero `Set CVar` lines, zero blocked-attempt warnings for their names).
+  `GameUserSettings.ini` is the only saved ini the game reads.
+- `Saved/Config/IOS/DeviceProfiles.ini` — saved layer never merges into
+  the shipped profile table.
+- `open --args -r.X=v` — argv reaches the process (visible in `ps`) but
+  UE iOS ignores it; the command line is built from deep-link
+  typification (`LogInit: Command Line:` stays empty).
+- `com.epicgames.fortnite://` deep links — the scheme never registers
+  with LaunchServices for the ad-hoc bundle (`-54` on open).
+
+Persistence quirk: after consuming the file at boot, the game rewrites
+it later in the session with only its own CVar
+(`FortGameFeaturePluginManager.MinimalForceEnablePlugins`). So injected
+lines are **one-shot** — `scripts/run.sh` re-appends the quality block
+before every launch. Launch via `run.sh` (or re-add the block manually
+any time before a launch) to keep it durable.
+
+The working full-quality block — same entries, in the hotfix file's
+bare `CVar=Value` format (meshes/skins hold top LOD far out, native res,
+no dynamic-res drops, full texture mips, max shadows/GI, plus the
+frame-pacing entries that keep a consistent 120 fps under that load):
 
 ```ini
-[ConsoleVariables]
-; -- resolution / upscaling: native panel res, no dynamic res drop
-sg.ResolutionQuality=100
 r.MobileContentScaleFactor=0
 r.ScreenPercentage=100
 r.DynamicRes.MinScreenPercentage=100
@@ -140,8 +159,7 @@ r.DynamicRes.OperationMode=0
 r.TemporalAA.Upsampling=1
 r.MobileMSAA=4
 r.PostProcessAAQuality=6
-; -- mesh / character LOD: everything holds max LOD
-r.SkeletalMeshLODBias=-2      ; character/skin meshes forced 2 LODs up
+r.SkeletalMeshLODBias=-2
 r.StaticMeshLODDistanceScale=0.25
 r.ViewDistanceScale=2
 r.DetailMode=3
@@ -149,30 +167,24 @@ foliage.DensityScale=1
 foliage.LODDistanceScale=1
 r.MorphTarget.Mode=1
 r.SkinCache.CompileShaders=1
-; -- textures / streaming: full mips always, big pool = no thrash
 r.MaterialQualityLevel=1
 r.TextureStreaming=1
 r.Streaming.PoolSize=8192
+r.Streaming.PoolSizeForMeshes=512
 r.Streaming.MipBias=-1
 r.MipMapLODBias=-1
 r.Streaming.Boost=3
 r.MaxAnisotropy=16
-; -- lighting / shadows / GI at full quality
-sg.GlobalIlluminationQuality=3
-sg.ShadowQuality=3
 r.ShadowQuality=4
 r.Shadow.DistanceScale=2
 r.Shadow.MaxCSMResolution=4096
 r.LocalExposure=1
 r.Mobile.TonemapperUpscale=1
-; -- frame pacing: hard cap at panel rate
 t.MaxFPS=120
 Fort.Mobile.MaxAllowedFrameRate=120
 r.FinishCurrentFrame=0
-; -- shave shader-compile hitches where the pipeline allows
 r.PSOPrecaching=1
 r.PSOPrecache.GlobalShaders=1
-; -- sim detail headroom
 fx.GPUSimulationTextureSizeX=1024
 fx.GPUSimulationTextureSizeY=1024
 ```
@@ -184,10 +196,12 @@ buy back the most frametime for the least visible loss, in order:
 (`HITCHHUNTER` RHI/render-thread stalls in the log) are independent of
 these settings and fade as the PSO cache warms.
 
-Applies on next launch. `GameUserSettings.ini` gets rewritten by the
-game on settings changes — the Engine.ini layer is the durable override;
-for UI correctness also set `sg.GlobalIlluminationQuality=3`,
-`DesiredGlobalIlluminationQuality=3`, `DesiredReflectionQuality=3` there.
+Verification on next launch: `Set CVar [[r.DetailMode:3]]` should appear
+early in the log and the `Pushing Device Profile CVar [[r.DetailMode:...]]`
+lines should either vanish or log `ignored as it is lower priority`.
+For UI correctness also set `sg.GlobalIlluminationQuality=3`,
+`DesiredGlobalIlluminationQuality=3`, `DesiredReflectionQuality=3` in
+`GameUserSettings.ini`.
 
 ## Known remaining quirks
 
