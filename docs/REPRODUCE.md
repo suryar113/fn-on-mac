@@ -108,6 +108,65 @@ fire, RMB ADS. Cursor auto-locks on gameplay, releases on Esc/Tab/M menus,
 re-locks on return. Sensitivity: `scripts/set_sens.sh` or write
 `Documents/fnsens.txt` — live in ~0.5 s.
 
+## 7. Max out visual quality
+
+The settings UI `sg.*` sliders cap at Epic(3) but the **device profile
+clamps below that** — the game selects `[iPadPro8_13]` on Catalyst, whose
+`SetByDeviceProfile` CVars beat `SetByScalability`/`SetByGameSetting`
+(`r.DetailMode=0`, `r.MaterialQualityLevel=0`, `foliage.DensityScale=0`,
+`r.DynamicRes.MinScreenPercentage=50` are all force-clamped — check the
+`LogConsoleManager: ... ignored as it is lower priority` lines in the log).
+
+`Documents/FortniteGame/Saved/Config/IOS/DeviceProfiles.ini` does NOT
+override the shipped profile. What works: **`[ConsoleVariables]` in
+`Documents/FortniteGame/Saved/Config/IOS/Engine.ini`** — it applies at
+`SetByConsoleVariablesIni` priority, *above* `SetByDeviceProfile`
+(`[SystemSettings]` — where FnMacTweak puts its entries — is *below* it,
+which is why `r.MaterialQualityLevel=1` there stays dead).
+
+The working max-quality block (meshes/skins hold top LOD far out, native
+res, no dynamic-res drops, full texture mips, max shadows/GI):
+
+```ini
+[ConsoleVariables]
+sg.ResolutionQuality=100
+r.MobileContentScaleFactor=0
+r.ScreenPercentage=100
+r.DynamicRes.MinScreenPercentage=100
+r.DynamicRes.OperationMode=0
+r.TemporalAA.Upsampling=1
+r.MobileMSAA=4
+r.PostProcessAAQuality=6
+r.SkeletalMeshLODBias=-2      ; character/skin meshes forced 2 LODs up
+r.StaticMeshLODDistanceScale=0.25
+r.ViewDistanceScale=2
+r.DetailMode=3
+foliage.DensityScale=1
+foliage.LODDistanceScale=1
+r.MorphTarget.Mode=1
+r.SkinCache.CompileShaders=1
+r.MaterialQualityLevel=1
+r.TextureStreaming=1
+r.Streaming.PoolSize=4096
+r.Streaming.MipBias=-1
+r.MipMapLODBias=-1
+r.MaxAnisotropy=16
+sg.GlobalIlluminationQuality=3
+sg.ShadowQuality=3
+r.ShadowQuality=4
+r.Shadow.DistanceScale=2
+r.Shadow.MaxCSMResolution=4096
+r.LocalExposure=1
+r.Mobile.TonemapperUpscale=1
+fx.GPUSimulationTextureSizeX=1024
+fx.GPUSimulationTextureSizeY=1024
+```
+
+Applies on next launch. `GameUserSettings.ini` gets rewritten by the
+game on settings changes — the Engine.ini layer is the durable override;
+for UI correctness also set `sg.GlobalIlluminationQuality=3`,
+`DesiredGlobalIlluminationQuality=3`, `DesiredReflectionQuality=3` there.
+
 ## Known remaining quirks
 
 - App must be frontmost/active for clicks — activation eats the first
