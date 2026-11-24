@@ -1,4 +1,46 @@
-# Binary patch table — `FortniteClient-IOS-Shipping` (43.10, arm64)
+# Binary patch table — `FortniteClient-IOS-Shipping` (arm64)
+
+## 43.11 (current — `Fortnite-43.11_Tweaked.ipa`)
+
+Same patch set as 43.10, relocated. Epic recompiled so every code site
+moved; all were re-found by signature-matching against the 43.10 context
+(the format-string xref method in the 43.10 notes still applies verbatim).
+
+| File offset | Section | Original bytes | Patched bytes | Effect |
+|---|---|---|---|---|
+| `0x9d68c50` | `__TEXT,__text` | `e0 03 00 37` | `1f 00 00 14` | `TBNZ w0, #0, +0x7c` → `B +0x7c`. The `CheckForDeviceViability` fail branch. Found by scanning `__text` for word `e0030037` followed by `BL; CMP w0,#5` — unique hit, all 8 surrounding instructions byte-identical to the 43.10 site context. |
+| `0xacb5394` | `__TEXT,__stubs` | `d0 b9 00 b0` | `c0 03 5f d6` | `ADRP x16,..` → `RET` on the `__Exit` import stub (first exit path). |
+| `0xacb5cf4` | `__TEXT,__stubs` | `d0 b9 00 b0` | `c0 03 5f d6` | Same stub shape, `_exit` stub (second exit path). |
+| `0x75bcde4` | `__TEXT,__text` | `f4 27 9f 1a` | `34 00 80 52` | `CSET w20, lo` → `MOV w20, #1` — the bWasSuccess gate, byte-identical to 43.10. Format string `"Download Complete - RequestID:%ls…"` moved to `0x10b147785`; its single ADRP+ADD xref at `0x1075bce4c` (vaddr), gate ~`0x68` above it. |
+| `0xbf7f82a` | `__TEXT,__ustring` | `79` | `78` | `Fort.Mobile.120FPS.MaxQuality` → `…Qualitx` rename. |
+| `0xbf7f960` | `__TEXT,__ustring` | `79` | `78` | `Fort.Mobile.120FPS.MaxResQuality` → `…Qualitx` rename. |
+
+43.10-vs-43.11 deltas worth knowing:
+
+- **No boot-exit NOP needed.** The `0x64fe28` `BL+ADRP → NOP;NOP` site from
+  43.10 was *not* relocated/applied — the two stub RETs already neutralize
+  every exit call, and the game boots clean. Left unpatched intentionally.
+- **`LC_BUILD_VERSION` platform `2`→`6` on every Mach-O in the bundle.** The
+  43.11 IPA ships all binaries tagged iOS (`platform 2`); LaunchServices
+  silently refuses to spawn them (`open` returns success, no process).
+  Flipped on the main binary, all appex/thin dylibs, **and both FAT slices**
+  of `FnMacCrashFix`/`FnMacTweak` (a thin-only pass leaves them unmappable —
+  `dyld` rejects the iOS-tagged slice). `CydiaSubstrate.framework` has no
+  build-version command (`LC_VERSION_MIN_IPHONEOS` only) — it was replaced
+  with the 43.10 Catalyst-built copy.
+- **The new IPA ships dev-signing entitlements** (`application-identifier`,
+  `com.apple.provenance`) — launchd rejects them for an ad-hoc sandboxed
+  run. Sign with the app's `cyan.entitlements` as before.
+- The two `LC_LOAD_DYLIB` injections (`FnViabilityFix`, `FnKBMBridge`) are
+  identical — same `0x60`-sized command bytes copied from patched 43.10,
+  header slack is again ~5.8 KB.
+- `FnMacTweak.dylib` ships with an **identical exported-symbol table** — all
+  six `dlsym` offsets below are unchanged, so `FnKBMBridge.dylib` (incl. the
+  `-0xb18` unexported-slot math) carries over byte-for-byte.
+- **201 per-chunk status gate: still unpatched** (see the NEXT GATE note in
+  the 43.10 section — same investigation applies on 43.11).
+
+## 43.10 (superseded — `Fortnite-43.10_Tweaked_patched.ipa`)
 
 Diff of the working binary vs. the tweaked-IPA original. Excludes the code
 signature blob (re-signed → whole region differs) and documents the Mach-O
