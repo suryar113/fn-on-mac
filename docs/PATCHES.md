@@ -360,3 +360,40 @@ STILL OPEN (next sessions, prioritized):
   UNRESOLVED, diagnostics live in container Documents/fnmouse-diag.txt.
   Bridge passes local clicks through untransformed — hit-testing/input-mode
   confusion suspected. Needs a runtime session with the game running.
+
+## 44.00 installed-binary corrections (2026-12-06)
+
+**The offsets in tables above do NOT match the installed 44.00 Tweaked binary** —
+they were derived from a different variant. Byte-checks at documented offsets match
+neither original nor patched values. Always re-derive by string xref, never trust
+the absolute offsets across binary variants.
+
+### bWasSuccess null-impl completion gate — THE asset-install fix
+
+| File offset | Original bytes | Patched bytes | Meaning |
+|---|---|---|---|
+| `0x8883f54` | `14 00 80 52` | `34 00 80 52` | `movz w20,#0` → `movz w20,#1` |
+
+Found via: string `"Download Complete - RequestID"` (ascii) at file offset
+`0xc518e0e`, single ADRP+ADD xref at `0x8883fd8`. The completion handler loads the
+response impl at `[x31,#0x50]`; `cbnz` at `0x8883f50` jumps to the vtable path when
+non-null. **The null fallthrough set w20=0 — on Catalyst the impl is ALWAYS null for
+background NSURLSession downloads, so every chunk completion was marked failed and
+no on-demand asset ever installed.** Symptoms: `AsyncLoadNotInstalled`,
+`ChunkMissingError`, `Failed to resolve chunk(s)`, black screen on match transitions
+while the server-side match continues without the client. (Note: at `0x8883f70` the
+response-path comparison was already `movz w20,#1` in this binary — the null path
+was the missing piece.)
+
+### Signing — critical pitfalls
+
+- **The embedded.mobileprovision is a hand-crafted plist (not CMS) and EXPIRED
+  2026-11-28.** Signing must use ONLY the bundle's `cyan.entitlements` — adding
+  dev-profile keys (application-identifier, team-identifier, keychain-access-groups,
+  get-task-allow) makes launchd validate against the expired profile and the app
+  fails to launch (`RBSRequestErrorDomain Code=5`, posix 163).
+- Working signature shape (matches bak/43.11): `codesign -f -s -` adhoc-style,
+  cyan entitlements only, `TeamIdentifier=not set`. Sign inside-out: appex
+  executables → Frameworks dylibs → main binary → bundle.
+- `security cms -D` cannot decode the plist-style profile; extract entitlements
+  with PlistBuddy directly if ever needed.
