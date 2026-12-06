@@ -179,3 +179,33 @@ Two *unexported* slots are located relative to `isGCMouseDirectActive`:
   work unmodified — the match-join kick feared for gate 4 does not happen on
   this build, presumably thanks to `Fn kick fix.dylib` + Epic not
   device-verifying iOS clients server-side.
+
+## 44.00 (Chapter 7) — additional patch: Pippen installer disable
+
+**Version guard for any automated update: if the installed bundle in
+`fnmac/app/` already reports `CFBundleShortVersionString` >= 44.00, do not
+re-run the update — exit instead.**
+
+44.00 introduces Epic's new `Pippen` install pipeline, force-enabled
+server-side (`Fort.pippen.Enabled=2` via Epic hotfix, same-priority
+overrides the boot-hotfix file). On Catalyst, Pippen downloads chunks but
+never installs them — installer threads idle, zero progress, no errors.
+In 43.11 the rollout bucket missed and the game fell back to
+BuildPatchServices, which is why everything worked.
+
+Fix: force the Enabled read to 0 so Epic's own supported
+"disabled by Fort.pippen.Enabled=0" path runs and the game falls back to
+BuildPatchServices (which the bWasSuccess gate patch already fixes).
+
+| File offset | Original | Patched | Effect |
+|---|---|---|---|
+| `0xaf92870` | `ldr w0, [x8]` (`00 01 40 b9`) | `movz w0, #0` (`00 00 80 52`) | The `Fort.pippen.Enabled` cvar read in the bundle-source init always yields 0 → "Pippen source NOT running" → fallback to BuildPatchServices. Decision logic: `w20=clamp(Enabled,0,2)`; 0=disabled, 1=rollout, 2=forced. |
+
+Other 44.00 patch offsets (same signatures as documented above):
+viability TBNZ→B `0xb02b43c`, `__Exit` RET `0xbf919a8`, `_exit` RET
+`0xbf92914`, bWasSuccess gate `0x8883f70`, ustring renames `0xd52abae` /
+`0xd52ace4`.
+
+`run.sh` also injects `Fort.pippen.Enabled=0` + quality CVars through the
+boot-hotfix pipe as belt-and-suspenders, but Epic's server hotfix overrides
+same-priority sets — the binary patch is the authoritative fix.

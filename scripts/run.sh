@@ -1,13 +1,106 @@
 #!/bin/bash
-# run.sh — launch / quit helpers for the patched bundle.
-#
-#   ./run.sh [APP]     launch (re-`open` also re-activates a suspended instance)
-#   ./run.sh quit      kill the game
-APP="${1:-${FORTNITE_APP:?set FORTNITE_APP or pass the .app path}}"
+# Usage: run.sh [APP] [launch|status|quit|update]
+# With no app argument, use FORTNITE_APP or the workspace bundle.
+APP="${FORTNITE_APP:-$(dirname "$0")/../../fnmac/app/FortniteClient-IOS-Shipping.app}"
+ACTION=launch
+case "${1:-}" in
+    launch|status|quit|update) ACTION="$1" ;;
+    "") ;;
+    *) APP="$1"; ACTION="${2:-launch}" ;;
+esac
 
-if [ "$APP" = "quit" ] || [ "${2:-}" = "quit" ]; then
-    pkill -f FortniteClient && echo "quit" || echo "not running"
+GAME=FortniteClient-IOS-Shipping
+case "$ACTION" in
+    update)
+        INSTALLED=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist") || exit 1
+        printf 'Installed Fortnite: %s\n' "$INSTALLED"
+        set -o pipefail
+        /usr/bin/curl -fsS --max-time 8 https://status.epicgames.com/api/v2/scheduled-maintenances.json |
+            python3 -c '
+import json
+import re
+import sys
+
+def version_key(version):
+    return tuple(map(int, version.split(".")))
+
+try:
+    events = json.load(sys.stdin)["scheduled_maintenances"]
+except (ValueError, KeyError):
+    sys.exit("Could not read Epic update announcements.")
+
+announced = []
+for event in events:
+    match = re.fullmatch(r"Fortnite: Downtime for v(\d+(?:\.\d+)+) Update", event["name"])
+    if match and event["status"] == "completed":
+        announced.append(match[1])
+
+if not announced:
+    sys.exit("No completed Fortnite update announcements found.")
+
+latest = max(announced, key=version_key)
+print(f"Latest completed update announced by Epic: {latest}")
+if version_key(latest) > version_key(sys.argv[1]):
+    print(f"Newer version announced. When a decrypted {latest} IPA appears on")
+    print("decrypt.day (app id6483539426), follow docs/REPRODUCE.md: signature-scan")
+    print("the patch sites per docs/PATCHES.md, transplant the dylib set, re-sign.")
+    print("Apple’s App Store API lags the real iOS release by hours-to-days;")
+    print("decrypt.day is the earliest script-visible signal.")
+else:
+    print("Installed build is current with Epic’s latest announced update.")
+' "$INSTALLED"
+        exit $?
+        ;;
+    status)
+        if /usr/bin/pgrep -x "$GAME" >/dev/null; then
+            echo "Fortnite is running."
+        else
+            echo "Fortnite is stopped."
+        fi
+        exit 0
+        ;;
+    quit)
+        if ! /usr/bin/pgrep -x "$GAME" >/dev/null; then
+            echo "Fortnite is already stopped."
+            exit 0
+        fi
+        /usr/bin/pkill -TERM -x "$GAME" || exit 1
+        for ((attempt = 0; attempt < 30; attempt++)); do
+            if ! /usr/bin/pgrep -x "$GAME" >/dev/null; then
+                echo "Fortnite quit."
+                exit 0
+            fi
+            sleep 0.1
+        done
+        echo "Fortnite is still shutting down. Use Force Quit if it is stuck." >&2
+        exit 1
+        ;;
+    launch) ;;
+    *)
+        echo "Usage: run.sh [APP] [launch|status|quit|update]" >&2
+        exit 2
+        ;;
+esac
+
+for DOC in ~/Library/Containers/*/Data/Documents; do
+    [ -d "$DOC/FortniteGame" ] || continue
+    if [ "${FN_STREAM_INPUT:-0}" = "1" ]; then
+        touch "$DOC/fnstream-input"
+    else
+        rm -f "$DOC/fnstream-input"
+    fi
+done
+
+if /usr/bin/pgrep -x "$GAME" >/dev/null; then
+    if [ "${FN_STREAM_INPUT:-0}" = "1" ]; then
+        /usr/bin/open "$APP"
+    fi
+    echo "Fortnite is already running. Use Cmd+Tab to switch to it."
     exit 0
+fi
+if [ ! -d "$APP" ]; then
+    printf 'Fortnite app not found: %s\n' "$APP" >&2
+    exit 1
 fi
 
 # --- max-quality CVars via the boot-hotfix pipe -------------------------
@@ -19,7 +112,8 @@ fi
 for PDD in ~/Library/Containers/*/Data/Documents/FortniteGame/PersistentDownloadDir; do
     [ -d "$PDD" ] || continue
     HF="$PDD/HotfixForNextBoot.txt"
-    QUALITY='r.MobileContentScaleFactor=0
+    QUALITY='Fort.pippen.Enabled=0
+r.MobileContentScaleFactor=0
 r.ScreenPercentage=100
 r.DynamicRes.MinScreenPercentage=100
 r.DynamicRes.OperationMode=0
@@ -63,4 +157,10 @@ fx.GPUSimulationTextureSizeY=1024'
     done <<< "$QUALITY"
 done
 
-open "$APP"
+# Bound the wait on Launch Services so a stalled request returns the prompt.
+/usr/bin/perl -e 'alarm 8; exec @ARGV or die "open: $!"' /usr/bin/open "$APP"
+result=$?
+if [ "$result" -eq 142 ]; then
+    echo "macOS did not finish the launch request. Run fn status to check the game." >&2
+fi
+exit "$result"
