@@ -93,7 +93,7 @@ done
 
 if /usr/bin/pgrep -x "$GAME" >/dev/null; then
     if [ "${FN_STREAM_INPUT:-0}" = "1" ]; then
-        /usr/bin/open "$APP"
+        /usr/bin/open "$APP" --args -ExecCmds="r.Streaming.PoolSize 8192;r.Streaming.Boost 3;r.DetailMode 3;r.MaxAnisotropy 16;r.Streaming.MipBias -1;r.MipMapLODBias -1;Fort.Streaming.InGamePoolSize 4096;Fort.Streaming.FrontEndPoolSize 4096;r.SkeletalMeshLODBias -2;r.ViewDistanceScale 2;r.Shadow.MaxCSMResolution 4096"
     fi
     echo "Fortnite is already running. Use Cmd+Tab to switch to it."
     exit 0
@@ -113,6 +113,7 @@ for PDD in ~/Library/Containers/*/Data/Documents/FortniteGame/PersistentDownload
     [ -d "$PDD" ] || continue
     HF="$PDD/HotfixForNextBoot.txt"
     QUALITY='Fort.pippen.Enabled=0
+[ConsoleVariables]
 r.MobileContentScaleFactor=0
 r.ScreenPercentage=100
 r.DynamicRes.MinScreenPercentage=100
@@ -161,7 +162,7 @@ fx.GPUSimulationTextureSizeY=1024'
 done
 
 # Bound the wait on Launch Services so a stalled request returns the prompt.
-/usr/bin/perl -e 'alarm 8; exec @ARGV or die "open: $!"' /usr/bin/open "$APP"
+/usr/bin/perl -e 'alarm 8; exec @ARGV or die "open: $!"' /usr/bin/open "$APP" --args -ExecCmds="r.Streaming.PoolSize 8192;r.Streaming.Boost 3;r.DetailMode 3;r.MaxAnisotropy 16;r.Streaming.MipBias -1;r.MipMapLODBias -1;Fort.Streaming.InGamePoolSize 4096;Fort.Streaming.FrontEndPoolSize 4096;r.SkeletalMeshLODBias -2;r.ViewDistanceScale 2;r.Shadow.MaxCSMResolution 4096"
 result=$?
 if [ "$result" -eq 142 ]; then
     echo "macOS did not finish the launch request. Run fn status to check the game." >&2

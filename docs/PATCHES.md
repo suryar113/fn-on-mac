@@ -275,3 +275,47 @@ vs device profile — then instead patch the device-profile write of 32
 (single constant in the profile application path) or test
 ConsoleVariables.ini priority. Either way the mechanism is fully
 understood; only the one patch site remains.
+
+## COMPLETE MECHANISM MAP (2026-12-06 final) — texture quality endgame
+
+The ENTIRE quality story is one priority war, fully decoded:
+- UE5.5+ SetBy priorities: Constructor 0x00 < Scalability 0x01 < GameSetting
+  0x02 < ProjectSetting 0x03 < SystemSettingsIni 0x04 < DeviceProfile 0x06
+  < ConsoleVariablesIni 0x09 < Hotfix 0x0A < Commandline 0x0C < Code 0x0D
+  < Console 0x0E (full table in Epic's EConsoleVariableFlags docs).
+- DeviceProfile (0x06) beats every loose-ini write: [SystemSettings] and
+  [ConsoleVariables] in Engine.ini land at SystemSettingsIni (0x04). The
+  boot-hotfix raw cvar lines also land at <= 0x06 (proven: DetailMode=3
+  written at frame 0 then stomped 3->0 by the Mobile profile).
+- DP writes execute via vtable+0xc8 Set calls at file offsets 0x1e84268 and
+  0x1e845a8 (two cvar-type paths). NOP'ing them DOES kill all 152 writes but
+  boot stalls — some DP values are load-bearing for boot continuation.
+  Killing the writes wholesale is NOT viable; selective suppression is the
+  only correct shape.
+- CONFIRMED: loose Engine.ini IS read (DetailMode:3 echo at frame 0 can only
+  come from it since hotfix-priority writes would have beaten the DP stomp).
+- Fort.Streaming.InGamePoolSize/FrontEndPoolSize registrations at 0x407135c/
+  0x4071388: flags movz w1,#0x40 — NOT cheat-flagged. Default -1 (unclamped).
+  Mobile profile stomps ONLY FrontEndPoolSize (to 32). InGamePoolSize has NO
+  contest — ini writes to it DO hold. Write-read logic at 0x8f742c4-0x8f742e0
+  resolves both cvars by name each time, then selects/compare at 0x8f74334.
+- Therefore: MATCH textures respond to InGamePoolSize=4096 (added to
+  Engine.ini [SystemSettings]); the LOBBY is the hard case because
+  FrontEndPoolSize is DP-stomped.
+
+REMAINING EXACT STEP for lobby fix (next session): suppress ONLY the
+FrontEndPoolSize device-profile write. Best shape found: in the write helper
+(function containing the two vtable+0xc8 calls), the cvar object is compared
+/looked up per entry — patch the loop to skip when the entry name matches,
+or simpler: at the registration site 0x407135c-0x4071374, patch the registered
+NAME STRING byte so the DP lookup by 'Fort.Streaming.FrontEndPoolSize' fails
+AND verify the write-logic fallback behavior first in lldb (may fall back to
+memory-tier compute — the '0 GB Tiniest' misdetection at LogHAL — which is a
+SECOND independent fix target: memory detection on Catalyst reports 0 GB,
+mapping to the tiniest budget tier).
+- '-ExecCmds' launch args: tested 2026-12-06, no effect on Catalyst (no echo,
+  no cvar application) — dead end, do not retry.
+- '[ConsoleVariables]' section inside HotfixForNextBoot.txt: tested, no
+  effect — raw-line parser, sections ignored. Dead end.
+- The w7-priority patch (0x1e842cc): WRONG theory — w7 is loop infrastructure,
+  patching it infinite-loops boot. Reverted; do not retry.
