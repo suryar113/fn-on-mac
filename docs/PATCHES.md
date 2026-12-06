@@ -319,3 +319,44 @@ mapping to the tiniest budget tier).
   effect — raw-line parser, sections ignored. Dead end.
 - The w7-priority patch (0x1e842cc): WRONG theory — w7 is loop infrastructure,
   patching it infinite-loops boot. Reverted; do not retry.
+
+## TEXTURE QUALITY FIX — APPLIED (2026-12-06, binary v3)
+
+Final patch set, all verified in the signed binary:
+1. Cheat-flag cleared on r.Streaming.PoolSize/r.Streaming.Boost registration
+   (0x20f1dec/0x20f1d08: movz w1,#0x1040 -> #0x40). Bytes 01088052.
+2. Frontend-pool read merge: the three FrontEndPoolSize read sites
+   (0x8f742d8, 0x9718c04, 0x97190a4: add x1,x1,#0x77c -> #0x740) now read
+   the uncontested InGamePoolSize cvar instead. Bytes 21001d91.
+3. Force-write in the frontend pool-write block (function at 0x9718be0):
+   - 0x9718c1c: b.eq (skip when value==-1) -> NOP. The write now always fires.
+   - 0x9718c24: value-getter bl -> movz w0,#0x1000. The written pool size is
+     a constant 4096 regardless of any cvar state.
+   Net effect: at boot/lobby-entry the game writes r.Streaming.PoolSize=4096
+   at SetByCode priority, which outranks everything. In-match the ingame
+   block reads InGamePoolSize (-1 default) and skips, so the forced 4096
+   persists. This defeats the device-profile stomp permanently because the
+   game itself is now the writer.
+4. All destructive experiments reverted and byte-verified: DP-write blr x9
+   sites intact, shared default movn w21 restored to -1.
+
+Backup chain: .bak-prepriority (pre-cheat-patch), .bak-prepoolmerge (pre-merge).
+run.sh still injects Fort.pippen.Enabled=0 hotfix — required, do not remove.
+
+Verified empirically before force-write: merged-read boot showed NO pool
+write at all (proved the -1 skip path and that the merge took effect).
+Post-force-write verification is pending the user's next launch: expect
+'LogFort: Setting CVar [[r.Streaming.PoolSize:4096]]' in the boot log and
+visibly sharp textures in lobby + matches.
+
+STILL OPEN (next sessions, prioritized):
+- Remaining DP-stomped quality cvars (MipBias, MaxAnisotropy, CSM res,
+  DetailMode etc) still lose the priority war. Pool dominates the visible
+  result; if sharpness still disappoints after this fix, the same force-write
+  technique applies per-cvar or the DP write helper needs selective surgery.
+- Memory misdetection: Catalyst reports '0 GB Tiniest' tier in LogHAL —
+  independent budget-clamp source worth patching if quality still limited.
+- Menu-click bug (top-right menu entries close menu instead of activating):
+  UNRESOLVED, diagnostics live in container Documents/fnmouse-diag.txt.
+  Bridge passes local clicks through untransformed — hit-testing/input-mode
+  confusion suspected. Needs a runtime session with the game running.
