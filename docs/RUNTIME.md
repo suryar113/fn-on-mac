@@ -288,3 +288,24 @@ in-place per-input (scaled); otherwise it installs the global wrapped
 block. Per-input wrappers are tracked in a `CFMutableSet` so re-ticks
 don't stack wraps. Effect: mouse look works from first launch — no
 lldb/manual step.
+
+## Troubleshooting: boot hangs at the DOWNLOADING screen (0%)
+
+Symptom: game shows DOWNLOADING with an empty bar and never progresses,
+but the log shows the Pippen fallback worked and bundles mounted fine.
+Check `FortniteGame.log` for
+`LogOnlineDependencies ... Waiting dependencies=[EnvironmentDetection]`
+with no later `dependency_resolved` line, and `lsof -iTCP -p <pid>`
+showing no connections in flight.
+
+This is NOT the Pippen install stall and NOT a build defect: the boot
+sequence waits on a server round-trip dependency (EnvironmentDetection)
+before the login flow and content download can start. Even healthy boots
+wait 30-60s here; when Epic's edge is degraded (chapter-launch load,
+login incidents) the wait can hang indefinitely with zero connections
+attempted. The DOWNLOADING screen is just the last rendered UI behind it.
+
+Resolution: `fn quit` then relaunch. Verified 2026-12-06 — identical
+binary hung for 6+ minutes, then booted cleanly on a plain restart.
+If repeated restarts hang the same way for hours, check
+status.epicgames.com incidents first before suspecting the build.
