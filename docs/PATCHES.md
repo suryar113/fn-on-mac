@@ -252,3 +252,26 @@ __ustring — scan ALL copies (the registration copy for PoolSize was the 2nd,
 0xd1bdeca, with 7 xrefs; first copy is the runtime-binding one). Scanner
 must allow up to 8 instructions slack between adrp and add (compiler
 scheduling). Validated against known Pippen xref.
+
+## ENDGAME PINNED (2026-12-06, final step remaining)
+
+The PoolSize:32 code-write source is IDENTIFIED: Fort-specific cvars
+`Fort.Streaming.InGamePoolSize` / `Fort.Streaming.FrontEndPoolSize`.
+The Mobile device profile sets FrontEndPoolSize:-1 -> 32 at boot; the Fort
+budget code reads these and writes r.Streaming.PoolSize at SetByCode
+priority (frame ~773). Default -1 = unclamped.
+
+Fix: set them in boot-hotfix (already added to run.sh injection:
+InGamePoolSize=4096, FrontEndPoolSize=4096, plus
+Fort.Streaming.ReducedTextures.OverridePoolSizeAdjustment=1).
+VERIFIED BLOCKER: first test still yielded PoolSize:32 — the Fort cvars are
+almost certainly cheat-flagged like the others (hotfix write processed but
+blocked), OR hotfix priority loses. NEXT SESSION — one mechanical step:
+scan xrefs for the two Fort.Streaming.*PoolSize utf16 strings (use ALL
+copies + slack-8 scanner as documented), find their registration movz w1
+immediates, clear bit 0x1000 if present — same patch shape as
+PoolSize/Boost. If they carry no cheat bit, the blocker is hotfix priority
+vs device profile — then instead patch the device-profile write of 32
+(single constant in the profile application path) or test
+ConsoleVariables.ini priority. Either way the mechanism is fully
+understood; only the one patch site remains.
