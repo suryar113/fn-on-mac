@@ -209,3 +209,46 @@ viability TBNZ→B `0xb02b43c`, `__Exit` RET `0xbf919a8`, `_exit` RET
 `run.sh` also injects `Fort.pippen.Enabled=0` + quality CVars through the
 boot-hotfix pipe as belt-and-suspenders, but Epic's server hotfix overrides
 same-priority sets — the binary patch is the authoritative fix.
+
+## Cheat-flag patches (applied 2026-12-06, 44.00 binary)
+
+The cheat enforcement for externally-set CVars lives in the registration
+flags, not a shared check: each cvar is registered with flags in w1.
+Cheat-flagged cvars carry 0x1000 (e.g. movz w1, #0x1040); non-cheat carry
+plain scalability bits (0x40/0x60). Confirmed by diffing confirmed-cheat
+(PoolSize, Boost) vs confirmed-non-cheat registrations.
+
+Patched (file offset -> byte change; both were 52820801 movz w1,#0x1040):
+- r.Streaming.PoolSize flags movz at 0x20f1dec -> byte 0x20f1dee: 82->80 (now #0x40)
+- r.Streaming.Boost    flags movz at 0x20f1d08 -> byte 0x20f1d0a: 82->80 (now #0x40)
+
+Backup of pre-patch binary: <app>/FortniteClient-IOS-Shipping.bak-precheat
+
+VERIFIED post-patch (boot log 2026-12-06 16:02): cheat silent-drop is gone —
+writes are now processed and priority-rejected visibly instead
+("Setting the console variable 'r.Streaming.PoolSize' with 'SetByScalability'
+was ignored as it is lower priority" now appears).
+
+REMAINING BLOCKER (the final target): priority, not cheat flags.
+Boot-hotfix/ini writes land at ini-level priority (<=6), but the game itself
+writes r.Streaming.PoolSize:32 BY CODE (LogFort, frame ~24, and again at
+match entry). SetByCode=8 outranks every external mechanism except console=9.
+Evidence chain this boot: config 125 -> device profile 16 -> Fort code 32.
+The Fort write is a mobile hardcode/misdetected-memory budget.
+
+NEXT SESSION: locate the write site of the constant 32 (or the budget clamp)
+in the Fort module — search xref of the 'Setting CVar' LogFort format string
+or scan for movz w?,#0x20 feeding a cvar-set call in the streaming budget
+path. Patching that one constant/clamp makes the game write 8192 itself at
+top priority — wins everywhere including match entry. Candidates to also
+patch cheat flags (same movz pattern) once found: r.MaxAnisotropy (xref
+0x201d65c, different registration shape), r.Shadow.MaxCSMResolution,
+r.ViewDistanceScale. NOTE: MipBias/MipMapLODBias are NOT cheat-flagged
+(0x40/0x60) — their failure is pure priority, fixed automatically once the
+code-write stomp is patched.
+
+xref-scan technique that worked: strings have MULTIPLE utf16 copies in
+__ustring — scan ALL copies (the registration copy for PoolSize was the 2nd,
+0xd1bdeca, with 7 xrefs; first copy is the runtime-binding one). Scanner
+must allow up to 8 instructions slack between adrp and add (compiler
+scheduling). Validated against known Pippen xref.
