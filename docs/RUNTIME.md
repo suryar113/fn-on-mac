@@ -309,3 +309,42 @@ Resolution: `fn quit` then relaunch. Verified 2026-12-06 — identical
 binary hung for 6+ minutes, then booted cleanly on a plain restart.
 If repeated restarts hang the same way for hours, check
 status.epicgames.com incidents first before suspecting the build.
+
+## Texture-quality clamps (44.00) — diagnosis complete, patch site TBD
+
+**Symptom:** all textures muddy/low-res even after hours of play, lobby and
+skins included. NOT streaming-cache warmup — a hard clamp.
+
+**Root cause chain (verified 2026-12-06):**
+
+1. Device profile chain `Mobile, IOS, IOS_Epic, iPadPro8_13` pushes
+   phone-survival budgets: `r.Streaming.PoolSize` 125→**16** MB,
+   PoolSizeForMeshes **25** MB, MipBias 0. Game re-sets PoolSize 32 by code
+   in-match — proves streaming re-reads cvar values dynamically.
+2. The high-impact rendering cvars are **cheat-flagged in the shipping
+   build** — the boot-hotfix pipe CANNOT set them. Confirmed empirically:
+   hotfix file asks r.Streaming.Boost=3/MaxAnisotropy=16/MaxCSMRes=4096/
+   ViewDistanceScale=2, actual values 1/4/1024/1.0, while non-cheat
+   r.DetailMode=3 applies fine with rejection evidence.
+3. Dead ends eliminated: `Saved/Config/IOS/DeviceProfiles.ini` custom
+   sections are NOT layered in 44.00 (stock pushes only, no custom CVars);
+   `[SystemSettings]` in the writable Engine.ini is read but loses to the
+   device profile / can't set cheat cvars either; in-game graphics presets
+   never touch streaming pools; Epic's server hotfix is NOT the override
+   mechanism here (cheat flags are).
+4. Existing agent-written config in that dir (DeviceProfiles.ini +
+   Engine.ini [ConsoleVariables] block) is therefore inert for cheat
+   cvars — kept for the non-cheat values it does deliver.
+
+**The fix (not yet implemented):** patch the shipping build's cheat-flag
+enforcement in the main binary so SetByHotfix/ini sets stick for all cvars —
+then the existing boot-hotfix quality block wins over the device profile
+with no further machinery. The enforcement test lives in the shared
+cvar-set path; the wide string `was ignored as it is lower priority`
+(0xd0ae5ba in 44.00) is in that neighborhood but had ZERO direct xrefs —
+the reference construction uses a form fnxref.py doesn't catch yet
+(shifted ADRP+ADD or indirection). NEXT STEP: extend fnxref.py to match
+`add xN, xM, #imm, lsl #12` shifted variants and re-scan; alternatively
+find the registration path for a known-cheat cvar name and trace how the
+flags immediate is stored/tested. Once the check is found, patch is a
+single branch/trap flip — then verify PoolSize:8192 in the boot log.
