@@ -348,3 +348,38 @@ the reference construction uses a form fnxref.py doesn't catch yet
 find the registration path for a known-cheat cvar name and trace how the
 flags immediate is stored/tested. Once the check is found, patch is a
 single branch/trap flip — then verify PoolSize:8192 in the boot log.
+
+## KNOWN ISSUE (unfixed, reported 2026-12-06): menu clicks dismiss instead of activate
+
+**User report:** long-standing, predates 44.00. Clicking the top-right menu
+opens it, but clicking any item inside (settings etc.) just CLOSES the menu
+instead of activating. Similar click inconveniences throughout the UI.
+
+**Symptom signature:** clicks behave as if they land OUTSIDE the menu panel —
+Fortnite popups dismiss on outside-click, which is exactly what the user
+sees. Ranked hypotheses:
+
+1. **Hit-test coordinate offset in overlay UI.** The scene-view scale fixes
+   (§1) correct the main scene, but popup/menu overlays may render in a
+   layer/scene the once-per-10s FixAllSceneViews sweep misses or where
+   Apple's 0.77 compatibility scale still applies — click coordinates land
+   offset from the visual buttons, hitting the dismiss blocker.
+2. **Input delivered as game-world touch, not UI touch.** The bridge's
+   pointer-lock state machine keys off ECommonInputMode log transitions;
+   if lock re-engages while a menu is open (or the menu never registers
+   as the input target), clicks bypass UI hit-testing entirely.
+3. **FnMacTweak button-suppression tags re-arming** despite the bridge's
+   DisarmMouseButtonSuppression — clicks swallowed at the UI layer but
+   still reaching the dismiss gesture recognizer.
+
+**Evidence already gathered:** ECommonInputMode transitions DO fire
+correctly (Menu/Game/All all present in log) — so the state machine has
+valid input. FnKBMBridge mouse diagnostics exist (FnMacUpdateFix also logs
+fndiag lines to unified log — capture with `log show --predicate 'process
+== "FortniteClient-IOS-Shipping"'` while reproducing).
+
+**Next-step plan:** reproduce interactively while tailing unified log +
+game log; determine whether clicks register as UI touches at all (hyp 2)
+or register at wrong coordinates (hyp 1 — compare visual button rects vs
+delivered touch locations); check whether overlay popups live in a scene
+the sweep doesn't fix. Fix lands in FnKBMBridge.m either way.
