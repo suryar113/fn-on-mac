@@ -19,15 +19,28 @@ SDK="$(xcrun --show-sdk-path --sdk macosx)"
 
 # Match the target triple of the main binary (iOS-macabi). Check yours:
 #   otool -l "$APP"/FortniteClient-IOS-Shipping | grep -A4 LC_BUILD_VERSION
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
 clang -dynamiclib -arch arm64 \
     -target arm64-apple-ios26.0-macabi \
     -isysroot "$SDK" -fobjc-arc \
     -framework Foundation -framework CoreGraphics \
-    "$SRC_DIR/src/FnKBMBridge.m" -o FnKBMBridge.dylib
+    "$SRC_DIR/src/FnKBMBridge.m" -o "$TMP_DIR/FnKBMBridge.dylib"
 
-codesign -fs - FnKBMBridge.dylib
-cp FnKBMBridge.dylib "$FW/"
-codesign -fs - "$FW/FnKBMBridge.dylib"
+clang -dynamiclib -arch arm64 \
+    -target arm64-apple-ios26.0-macabi \
+    -isysroot "$SDK" -fobjc-arc \
+    -framework Foundation -framework Metal \
+    "$SRC_DIR/src/FnViabilityFix.m" -o "$TMP_DIR/FnViabilityFix.dylib"
+
+for dylib in FnKBMBridge.dylib FnViabilityFix.dylib; do
+    install_name_tool -id "@rpath/$dylib" "$TMP_DIR/$dylib"
+    codesign -fs - "$TMP_DIR/$dylib"
+    cp "$TMP_DIR/$dylib" "$FW/$dylib"
+    codesign -fs - "$FW/$dylib"
+done
+
 codesign -fs - --deep "$APP"
 codesign -fs - --entitlements "$ENT" "$APP"
-echo "BUILD-OK  ->  $FW/FnKBMBridge.dylib"
+echo "BUILD-OK  ->  $FW/FnKBMBridge.dylib + $FW/FnViabilityFix.dylib"
