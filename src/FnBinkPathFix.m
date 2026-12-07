@@ -99,14 +99,18 @@ static int rewrite_ue_path(const char *path, char *outbuf, size_t outsz) {
     return 0;
 }
 
-#define HARDCODED_GAME_BASE "/Users/surya/Library/Containers/06E6A21B-EA32-4764-BEA8-5041345D3AC6/Data/Documents/FortniteGame/"
+// Optionally compile in the exact container path for this install:
+//   -DFN_HARDCODED_GAME_BASE="\"/path/to/Data/Documents/FortniteGame/\""
+// The sandboxed process cannot enumerate ~/Library/Containers, so the
+// post-install step rebuilds with the real path once the container exists.
+#ifndef FN_HARDCODED_GAME_BASE
+#define FN_HARDCODED_GAME_BASE ""
+#endif
+#define HARDCODED_GAME_BASE FN_HARDCODED_GAME_BASE
 
 __attribute__((constructor)) static void binkfix_init() {
-    // The sandbox blocks enumerating ~/Library/Containers, so the scan below
-    // only works in unsandboxed contexts — use the known-stable container
-    // path for this install first and fall back to the scan.
     struct stat hst;
-    if (stat(HARDCODED_GAME_BASE, &hst) == 0 && (hst.st_mode & S_IFDIR)) {
+    if (HARDCODED_GAME_BASE[0] && stat(HARDCODED_GAME_BASE, &hst) == 0 && (hst.st_mode & S_IFDIR)) {
         snprintf(g_gameBase, sizeof(g_gameBase), "%s", HARDCODED_GAME_BASE);
     }
     const char *home = getenv("HOME");

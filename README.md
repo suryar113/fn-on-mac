@@ -56,6 +56,11 @@ doesn't satisfy.
 
 ## Set it up
 
+**Fastest path:** if you are reproducing the current working 44.00
+install on another Apple-Silicon Mac, use [`docs/FRIEND-SETUP.md`](docs/FRIEND-SETUP.md)
+and `scripts/fnmac_setup.sh`. The rest of this section is the original
+manual writeup.
+
 Prereqs: Apple Silicon Mac on macOS 15.1+, Xcode CLT
 (`xcode-select --install`), and a patched 43.11 IPA from FnMacAssistant
 (table above). Everything runs locally; nothing here touches Epic's
