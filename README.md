@@ -4,16 +4,14 @@ Running the actual **iOS build of Fortnite** on Apple Silicon macOS — no
 emulator, no translation layer — by way of the Mac Catalyst runtime, plus
 binary patches and two injected dylibs where the game disagrees.
 
-**Status: working on 43.10 and ported/booted on 44.00.** On 43.10 (macOS 27, M3 Max)
-the game launches, downloads its content, signs into Epic, reaches the lobby,
-and **joins real Battle Royale matches** with keyboard + mouse — native PC-style
+**Status: working on 43.10 and 44.00.** On both **43.10** (macOS 27, M3 Max) and
+**44.00** (`Fortnite-44.00_KBM.ipa`), the game launches natively, downloads its
+content, signs into Epic, reaches the lobby, and **completes real Battle Royale
+matches** at 120 FPS without kicking, with keyboard + mouse — native PC-style
 mouse look (not emulated touchstick), LMB fire / RMB ADS, auto-locking cursor,
-tunable sensitivity, and correct 2× retina landscape rendering. On Fortnite **44.00**
-(`Fortnite-44.00_KBM.ipa`), the app launches natively via `WrappedBundle`,
-completes its `BackgroundHttp`/`Pippen` content downloads past
-`EarlyStartupPatcher`, and reaches login/front-end (patch table in `docs/PATCHES.md`;
-version-agnostic patching and updates automated by `scripts/patch_fortnite.py`
-and `scripts/update_fortnite.sh`).
+tunable sensitivity, and 1:1 retina landscape rendering. `44.00` binary patches
+are documented in `docs/PATCHES.md`, and version-agnostic patching + updates are
+automated by `scripts/patch_fortnite.py` and `scripts/update_fortnite.sh`.
 
 > This repo is a research writeup + the *original* tooling built for it
 > (patch notes, dylib sources, signing scripts). It contains **no Epic
