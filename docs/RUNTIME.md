@@ -383,3 +383,76 @@ game log; determine whether clicks register as UI touches at all (hyp 2)
 or register at wrong coordinates (hyp 1 — compare visual button rects vs
 delivered touch locations); check whether overlay popups live in a scene
 the sweep doesn't fix. Fix lands in FnKBMBridge.m either way.
+
+## 9. Black screen on Infinite Royale continue-run (BrightCalm wipe movies)
+
+**Symptom:** clicking "continue run" fades to black and stays there. Input
+works, teammates see you moving — the match is live underneath — but the
+screen never comes back.
+
+**Root cause (two independent bugs compounding):**
+
+1. **UE's external-read path conversion is broken on macabi.** Before
+   opening a file through the external/posix path, the engine applies the
+   iOS conversion (`ConvertToAbsolutePathForExternalAppForRead`): strip
+   `../`, lowercase, prepend `<bundle>/cookeddata/`. On this build the input
+   is sometimes *already absolute*, producing doubly-nested garbage like
+   `<app>/cookeddata//users/surya/.../cookeddata/fortnitegame/content/
+   movies/brightcalm/loadingintrowipe.bk2` — captured live in
+   `fnbink-diag.txt`. Even singly-converted paths miss: the conversion is
+   applied to `Saved/` and `PersistentDownloadDir/` paths too, so files that
+   only exist in the container (logs, configs, hotfix caches, installed
+   bundles) are looked up inside the read-only bundle and fail ENOENT.
+2. **Bink's file open uses that posix-facing path** — so all three
+   BrightCalm fallback URLs (`Content/Movies`, the GFP_BrightCalm
+   InstalledBundles copy, the `Saved/Bink` cache) fail with
+   `Error opening file`. The wipe movie never plays, never clears, and its
+   black frame covers the live match. The files were on disk (valid BK2)
+   the whole time — no download or case-sensitivity issue.
+
+**Fix:** `src/FnBinkPathFix.m`, compiled into `FnViabilityFix.dylib`
+(alongside `FnViabilityFix.m` — it is already in the load commands, so no
+new Mach-O surgery). It `__interpose`s `open`/`openat`/`fopen`:
+
+- the original call runs first; only on failure do rewrite rules apply
+  (strictly additive — zero risk to working opens),
+- rule 1: `../../../FortniteGame/<suffix>` → `<container>/Documents/FortniteGame/<suffix>`,
+- rule 2: absolute path containing `cookeddata/fortnitegame/` → same
+  container base with the suffix after that marker,
+- every hit is appended to `Documents/fnbink-diag.txt` with OK/FAIL.
+
+Implementation traps, all hit in practice:
+
+- **Never call the libc symbols from inside the interposers** — interposed
+  references re-enter (and `FnMacTweak.dylib` *also* hooks `fopen`), which
+  is mutual recursion and a boot-time SIGBUS stack overflow. All real opens
+  inside the fixups go through raw `syscall(SYS_openat, ...)`; `fopen` is
+  reassembled with `fdopen` (nothing interposes it, it does no path lookup).
+- **The container scan must not enumerate `~/Library/Containers`** — the
+  sandbox denies the listing, so the constructor tries the hardcoded
+  container path first and only scans as a fallback.
+- The rewrite targets are *lowercase* suffixes on a case-insensitive APFS —
+  proper-case staged copies still match.
+
+**Required staging (one-time, in the container):** the three BK2s
+(`LoadingIntroWipe`, `LoadingOutroWipe`, `CRLoadingScreen_Proto`, copied
+from the `FortniteCatchAll` installed bundle) at
+
+- `Documents/FortniteGame/Content/Movies/BrightCalm/`
+- `Documents/FortniteGame/Saved/Bink/Movies/BrightCalm/`
+
+so every rewrite destination lands on a real file.
+
+**Verification:** `fnbink-diag.txt` shows the broken double-nested path and
+`-> OK` for each movie; game log shows `Held loading movie ended on its
+natural loop boundary` and the loading screen clearing (`visible=0`).
+
+Bonus effect: the same broken conversion was failing opens for logs,
+`gameusersettings.ini`, `HotfixForNextBoot.txt`, install-cache journals and
+URL maps — all now reroute into the container transparently (visible in the
+diag log from the first boot onward).
+
+Note: a symlink hedge `~/Library/FortniteGame -> <container mirror>` also
+exists on this machine; the sandbox resolves symlinks before access checks,
+so in-container targets are permitted. It is defense-in-depth only — the
+interposer is the real fix.
