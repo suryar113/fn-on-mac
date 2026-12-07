@@ -5,6 +5,23 @@ You need: Apple Silicon Mac, Xcode CLT (`xcode-select --install`), `lldb`,
 `codesign`, a patched 43.10 IPA from FnMacAssistant (see README "Where the
 pieces come from"), and this repo.
 
+## Quick update (future versions, e.g. `44.10`)
+
+Once Xcode is signed in and an Apple Development identity exists in your login
+keychain, updating to a new tweaked IPA is a single command:
+
+```
+./scripts/update_fortnite.sh /path/to/Fortnite-44.10_KBM.ipa
+```
+
+`scripts/update_fortnite.sh` unzips `Payload/*.app`, runs the version-agnostic
+binary patcher (`scripts/patch_fortnite.py`, which locates stubs and string xrefs
+dynamically without hardcoded offsets), rebuilds `FnViabilityFix.dylib` and
+`FnKBMBridge.dylib`, reuses or renews the Apple provisioning profile for this
+Mac via `xcodebuild -allowProvisioningUpdates`, installs the macOS
+`WrappedBundle` into `/Applications/Fortnite.app`, signs everything inside-out,
+prepares the container `BackgroundHttp/<build>` directory, and launches the app.
+
 ## 1. Extract
 
 ```
@@ -17,22 +34,25 @@ set — keep it.
 
 ## 2. Patch the executable
 
-Apply every code + data patch in `PATCHES.md` (`xxd -r` or your hex editor,
-at the listed file offsets). Finding new sites yourself: `lldb -b` the app,
-`breakpoint set -b __exit`, `run`, `bt` at each stop — the game exits on its
-own check failures, so each `__exit` stop is a check to kill. The viability
-branch at `0x9d42fa8` was found the same way after the ObjC spoof dylib
-proved the check reads C++-side.
+- **43.10:** Apply every code + data patch in `PATCHES.md` (`xxd -r` or your hex
+  editor, at the listed file offsets). Finding new sites yourself: `lldb -b` the
+  app, `breakpoint set -b __exit`, `run`, `bt` at each stop — the game exits on
+  its own check failures, so each `__exit` stop is a check to kill. The
+  viability branch at `0x9d42fa8` was found the same way after the ObjC spoof
+  dylib proved the check reads C++-side.
+- **44.00 (`Fortnite-44.00_KBM.ipa`):** Run `python3 scripts/patch_44.py <app>`
+  (applies the 44.00 code patches in `PATCHES.md`, injects both
+  `LC_LOAD_DYLIB` commands, and removes `FnMacUpdateFix-V0.5.8-beta.dylib`).
 
 ## 3. Inject the dylibs
 
 Two `LC_LOAD_DYLIB` commands go into Mach-O header slack (details +
-offsets in `PATCHES.md`):
+offsets in `PATCHES.md`; handled automatically for 44.00 by
+`scripts/patch_44.py`):
 
-- `@rpath/FnViabilityFix.dylib` — build `src/FnViabilityFix.m`
-- `@rpath/FnKBMBridge.dylib` — `scripts/build_bridge.sh <app>` builds,
-  installs into `Frameworks/`, and signs correctly (don't skip the
-  `--entitlements` step — see below)
+- `@rpath/FnViabilityFix.dylib` and `@rpath/FnKBMBridge.dylib` —
+  `scripts/build_bridge.sh <app>` builds both, installs into `Frameworks/`,
+  and signs correctly (don't skip the `--entitlements` step — see below)
 
 ## 4. Sign
 

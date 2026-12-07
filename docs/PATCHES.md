@@ -102,3 +102,63 @@ Two *unexported* slots are located relative to `isGCMouseDirectActive`:
   work unmodified — the match-join kick feared for gate 4 does not happen on
   this build, presumably thanks to `Fn kick fix.dylib` + Epic not
   device-verifying iOS clients server-side.
+
+---
+
+# Binary patch table — `FortniteClient-IOS-Shipping` (44.00, arm64)
+
+Verified against `Fortnite-44.00_KBM.ipa` (`Frameworks/FnMacTweak-KBM.dylib`,
+`LC_BUILD_VERSION` platform `2`, minos `17.0`, sdk `26.1`). Applied by
+`scripts/patch_44.py`.
+
+## Code patches (44.00)
+
+| File offset | Section | Original bytes | Patched bytes | Effect |
+|---|---|---|---|---|
+| `0x1624224` | `__TEXT,__text` | `62 02 80 52 23 00 80 52 04 00 80 52 05 00 80 12 2c 7d fe 97 1f 04 00 31 a1 0d 00 54` | `e2 00 80 52 98 31 00 94 20 0e 00 37 1f 20 03 d5 ...` (4x NOP) | In `FIOSPlatformFile::ConvertToIOSPath` (`0x16241dc`), replaces `Find("/OnDemandResources/", ...)` with `StartsWith("/Users/", 7)` -> `TBNZ w0, #0, 0x1016243f0` so macOS container paths (`/Users/...`) pass through unmodified instead of having the container Documents root prepended before `IPlatformFile::FileExists` checks `BackgroundHttp` downloads. |
+| `0x1624c48` | `__TEXT,__text` | `6b ae 97 95` | `1f 20 03 d5` | `BL 0x107c105f4` (`__Exit` trampoline) → `NOP`. Neutralizes the boot-time `RequiredEntitlements` check (`0x1624bd4..0x1624c48`) while preserving `ADRP x20, 0x114b83000` at `0x1624c4c` (which is still loaded at `0x1624c50`). |
+| `0xb02b43c` | `__TEXT,__text` | `e0 03 00 37` | `1f 00 00 14` | `TBNZ w0, #0, +0x7c` → `B +0x7c`. Skips the `NoMinMemCheck` / physical-memory gate above `CheckForDeviceViability` (`0x10394ea68`), making the `"FN CheckForDeviceViability failed"` + `BL __Exit` block (`0xb02b4f4..0xb02b544`) unreachable. |
+| `0xbf919a8` | `__TEXT,__stubs` | `70 d3 00 b0` | `c0 03 5f d6` | `ADRP x16, ..` → `RET` on the `__Exit` stub. |
+| `0xbf923a4` | `__TEXT,__stubs` | `70 d3 00 90` | `c0 03 5f d6` | `ADRP x16, ..` → `RET` on the `__exit` stub. |
+
+## Data patches (44.00)
+
+`0xd0b1e08` in `__TEXT,__ustring` replaces the unused iOS UTF-16LE literal `"/OnDemandResources/"` (40 bytes) with `"/Users/"` (null-padded UTF-16LE) for `ConvertToIOSPath`. The two UTF-16LE CVar strings in `__TEXT,__ustring` are already renamed in the shipped tweaked IPA:
+
+| File offset | Shipped string in `Fortnite-44.00_KBM.ipa` |
+|---|---|
+| `0xd0b1e08` | `"/Users/"` (patched from `"/OnDemandResources/"`) |
+| `0xd52ab76` | `Fort.Mobile.120FPS.MaxQualitz` |
+| `0xd52aca6` | `Fort.Mobile.120FPS.MaxResQualitz` |
+
+## Header patches (44.00)
+
+Mach-O header slack runs `0x29f0..0x3800` (3600 bytes zeroed before `__TEXT,__text`).
+After `codesign --remove-signature` strips `LC_CODE_SIGNATURE`, `scripts/patch_44.py`
+appends two `LC_LOAD_DYLIB` commands (`@rpath/FnViabilityFix.dylib`, `0x38` bytes;
+`@rpath/FnKBMBridge.dylib`, `0x38` bytes) and increments `ncmds` (+2) and
+`sizeofcmds` (+`0x70`).
+
+## `FnMacTweak-KBM.dylib` internal symbols (44.00)
+
+`Frameworks/FnMacTweak-KBM.dylib` exports the same control symbols as 43.10:
+
+| Symbol | Offset |
+|---|---|
+| `_isGCMouseDirectActive` | `0xd7f00` |
+| `_isMouseLocked` | `0xd7f28` |
+| `_isControllerModeEnabled` | `0xd8010` |
+| `_g_originalMouseHandler` | `0xd8018` |
+| `_g_capturedMouseInput` | `0xd8040` |
+| `_mouseAccumBufferX` / `Y` | `0xd7f30` / `0xd7f40` |
+| `_mouseFortniteArray` | `0x121808` |
+| `_mouseButtonCaptureCallback` | `0x121a50` |
+
+Disassembly of the `MSHookMessageEx` setup (`0x20b40..0x20e80`) shows the two
+unexported original-IMP slots moved relative to `isGCMouseDirectActive`:
+
+- `&isGCMouseDirectActive - 0x42a0` (`0xd3c60`) → saved `-[GCMouseInput setMouseMovedHandler:]` IMP
+- `&isGCMouseDirectActive - 0x4268` (`0xd3c98`) → saved `-[UITouch type]` IMP
+
+`src/FnKBMBridge.m` probes both the 43.10 (`-0xb40`, `-0xb18`) and 44.00
+(`-0x42a0`, `-0x4268`) offsets and validates each with `dladdr`.
